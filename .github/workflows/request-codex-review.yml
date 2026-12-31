@@ -6,6 +6,8 @@ permissions: {}
 jobs:
   relay:
     if: |-
+      github.event_name == 'issue_comment' &&
+      github.event.action == 'created' &&
       github.event.issue.pull_request &&
       github.event.issue.state == 'open' &&
       github.event.comment.body == '/codex-review' &&

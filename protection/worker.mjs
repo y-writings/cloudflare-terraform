@@ -7,7 +7,7 @@ const sha = (value) =>
 const id = (value) => Number.isSafeInteger(value) && value > 0;
 const main = (ref) => ref === "main" || ref === "refs/heads/main";
 const repo = (object, p) =>
-  object?.id === p.repository && object.full_name === "y-writings/templates";
+  object?.id === p.repository && object.owner?.id === 96107941;
 const sql = (env, query, ...args) => env.DB.prepare(query).bind(...args);
 const response = (status) => new Response(null, { status });
 const ttl = 10 * 60 * 1000;
@@ -15,7 +15,8 @@ const ttl = 10 * 60 * 1000;
 async function config(env) {
   const p = JSON.parse(env.POLICY);
   if (
-    ![p.app, p.repository, p.installation].every(id) ||
+    p.repository !== 1201016915 || // templates
+    ![p.app, p.installation].every(id) ||
     typeof p.version !== "string" ||
     !/^[a-zA-Z0-9_-]{1,64}$/.test(p.version)
   )
@@ -208,6 +209,8 @@ async function assess(api, p, j) {
   const latest = await api.get(base);
   if (
     latest.id !== j.run ||
+    !repo(latest.repository, p) ||
+    !repo(latest.head_repository, p) ||
     latest.status !== "waiting" ||
     latest.run_attempt !== 1 ||
     latest.head_sha !== j.sha
