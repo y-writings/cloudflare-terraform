@@ -3,3 +3,8 @@
 
 [tools]
 terraform = "1.15.7"
+node = "24.22.3"
+"npm:wrangler" = "4.177.0"
+
+[tasks."protection:test"]
+run = "node --test protection/*.test.mjs"

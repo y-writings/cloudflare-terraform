@@ -1,0 +1,12 @@
+.terraform/
+*.tfstate*
+*.tfvars*
+*.tfplan
+*.pem
+*.key
+.env*
+.dev.vars*
+.wrangler/
+wrangler.json
+policy.json
+node_modules/

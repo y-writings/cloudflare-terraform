@@ -1,0 +1,20 @@
+{
+  "version": "<unique-policy-version>",
+  "app": "<numeric-app-id>",
+  "installation": "<numeric-installation-id>",
+  "repository": "<numeric-templates-id>",
+  "probe": {
+    "enabled": false,
+    "actor": "<numeric-user-id>",
+    "workflow": "<numeric-probe-workflow-id>",
+    "commit": "<reviewed-main-sha>"
+  },
+  "pilot": {
+    "enabled": false,
+    "actor": "<numeric-user-id>",
+    "workflow": "<numeric-pilot-workflow-id>",
+    "commit": "<reviewed-main-sha>",
+    "source": "<reviewed-source-sha>",
+    "target": "y-writings/pr-title-action"
+  }
+}
