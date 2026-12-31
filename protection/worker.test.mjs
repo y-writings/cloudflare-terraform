@@ -13,7 +13,7 @@ const pilot = "templates-sync-pilot";
 const repo = {
   id: 1201016915,
   owner: { id: 96107941 },
-  full_name: "y-writings/templates",
+  full_name: "yororaji/templates",
 };
 const base = "/repos/" + repo.full_name;
 const path = base + "/actions/runs/42";
@@ -237,6 +237,12 @@ test("signed raw payload, concurrent consumers and replay", async (t) => {
     f.reports.map((x) => x.state),
     [undefined, "approved"],
   );
+  assert.ok(f.calls.includes("/repos/yororaji/templates/actions/runs/42"));
+  assert.ok(
+    f.calls.includes(
+      "/repos/yororaji/templates/actions/runs/42/deployment_protection_rule",
+    ),
+  );
   assert.equal(f.row().state, "done");
   assert.equal(f.calls.at(-1), "/installation/token");
 });
@@ -256,6 +262,11 @@ for (const [label, change] of Object.entries({
     (f.e.deployment_callback_url = f.e.deployment_callback_url.replace(
       ".com",
       ".com.invalid",
+    )),
+  formerOwnerCallback: (f) =>
+    (f.e.deployment_callback_url = f.e.deployment_callback_url.replace(
+      "/yororaji/",
+      "/y-writings/",
     )),
   query: (f) => (f.e.deployment_callback_url += "?x"),
   traversal: (f) =>
