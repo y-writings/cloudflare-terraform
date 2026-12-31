@@ -10,7 +10,11 @@ const commit = "a".repeat(40);
 const other = "b".repeat(40);
 const name = "deployment-protection-probe";
 const pilot = "templates-sync-pilot";
-const repo = { id: 11, full_name: "y-writings/templates" };
+const repo = {
+  id: 1201016915,
+  owner: { id: 96107941 },
+  full_name: "y-writings/templates",
+};
 const base = "/repos/" + repo.full_name;
 const path = base + "/actions/runs/42";
 const callback = path + "/deployment_protection_rule";
@@ -30,7 +34,7 @@ function fixture(t, production = false) {
     reports = [];
   const p = {
     version: "v1",
-    repository: 11,
+    repository: repo.id,
     installation: 12,
     app: 13,
     probe: { ...rule },
@@ -177,7 +181,7 @@ function fixture(t, production = false) {
         return Response.json({ id: f.app });
       case "/app/installations/12/access_tokens":
         assert.deepEqual(JSON.parse(opts.body), {
-          repository_ids: [11],
+          repository_ids: [repo.id],
           permissions: {
             metadata: "read",
             actions: "read",
@@ -239,7 +243,9 @@ test("signed raw payload, concurrent consumers and replay", async (t) => {
 for (const [label, change] of Object.entries({
   signature: (f) => (f.env.WEBHOOK_SECRET = crypto.randomUUID()),
   repo: (f) => f.e.repository.id++,
-  owner: (f) => (f.e.repository.full_name = "other/templates"),
+  owner: (f) => (f.e.repository.owner = { id: 1 }),
+  missingOwner: (f) => delete f.e.repository.owner,
+  wrongPolicy: (f) => (f.p.repository = ++f.e.repository.id),
   installation: (f) => f.e.installation.id++,
   environment: (f) => (f.e.environment = "other"),
   mismatch: (f) => (f.e.deployment.environment = pilot),
@@ -278,6 +284,7 @@ for (const [label, change] of Object.entries({
 for (const [label, change] of Object.entries({
   actor: (f) => (f.run.actor.id = "5"),
   triggering: (f) => f.run.triggering_actor.id++,
+  headOwner: (f) => (f.run.head_repository.owner = { id: 1 }),
   fork: (f) => f.run.head_repository.id++,
   ref: (f) => (f.e.deployment.ref = "refs/tags/main"),
   sha: (f) => (f.e.deployment.sha = other),
@@ -322,6 +329,15 @@ for (const mode of ["disabled", "source", "target", "enabled"]) {
     );
   });
 }
+test("run identity survives an owner login change", async (t) => {
+  const f = fixture(t);
+  assert.equal(await f.send(), 202);
+  f.run.repository.full_name = f.run.head_repository.full_name =
+    "renamed/templates";
+  await f.drain();
+  assert.equal(f.row().decision, "approved");
+});
+
 test("D1 unavailable", async (t) => {
   const f = fixture(t);
   f.env.DB = null;
@@ -342,6 +358,9 @@ test("wrong App, wrong run, API failure and retry", async (t) => {
   f.app++;
   assert.equal(await f.drain(), "retry");
   f.app--;
+  f.run.repository.owner = { id: 1 };
+  assert.equal(await f.drain(), "retry");
+  f.run.repository.owner = repo.owner;
   f.run.id++;
   assert.equal(await f.drain(), "retry");
   f.run.id--;
