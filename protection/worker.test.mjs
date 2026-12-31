@@ -101,6 +101,7 @@ function fixture(t, production = false) {
     },
     CHECKS: { send: (k) => queue.push(k) },
   };
+  const delivery = crypto.randomUUID();
   const f = {
     db,
     e,
@@ -121,7 +122,7 @@ function fixture(t, production = false) {
         headers: {
           "content-length": String(Buffer.byteLength(body)),
           "x-github-event": "deployment_protection_rule",
-          "x-github-delivery": crypto.randomUUID(),
+          "x-github-delivery": delivery,
           "x-hub-signature-256":
             "sha256=" + createHmac("sha256", secret).update(body).digest("hex"),
           ...headers,
@@ -224,6 +225,7 @@ test("signed raw payload, concurrent consumers and replay", async (t) => {
   assert.equal(await f.send({}, JSON.stringify(f.e, null, 2)), 202);
   assert.equal(await f.send(), 200);
   assert.equal(f.queue.length, 1);
+  assert.equal(await f.send({ "x-github-delivery": crypto.randomUUID() }), 200);
   await Promise.all([f.drain(), f.drain()]);
   assert.equal(await f.send(), 200);
   await f.drain();
@@ -355,7 +357,35 @@ test("uncertain final POST is never replayed", async (t) => {
   f.uncertain = true;
   await f.send();
   assert.equal(await f.drain(), "retry");
+  assert.equal(await f.send(), 200);
   await f.drain();
   assert.equal(f.row().state, "sending");
   assert.equal(f.reports.filter((x) => x.state).length, 1);
+});
+test("same delivery after failed lookup checks the live attempt again", async (t) => {
+  const f = fixture(t);
+  assert.equal(await f.send(), 202);
+  f.fail = path;
+  assert.equal(await f.drain(), "retry");
+  assert.equal(f.reports.length, 0);
+  const original = f.row().delivery;
+  f.db.exec("UPDATE checks SET updated=updated-16000");
+  f.run.run_attempt = 2;
+  f.fail = null;
+  assert.equal(await f.send(), 202);
+  assert.equal(f.queue.length, 2);
+  assert.equal(await f.drain(), "ack");
+  assert.equal(f.row().delivery, original);
+  assert.equal(f.row().tries, 2);
+  assert.deepEqual(
+    f.reports.map((r) => r.state),
+    ["rejected"],
+  );
+});
+test("enabling a policy cannot authorize an already queued delivery", async (t) => {
+  const f = fixture(t, true);
+  assert.equal(await f.send(), 202);
+  f.p.pilot.enabled = true;
+  await f.drain();
+  assert.equal(f.row().decision, "rejected");
 });

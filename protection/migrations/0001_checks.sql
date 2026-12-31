@@ -6,6 +6,7 @@ CREATE TABLE checks (
   environment TEXT NOT NULL,
   sha TEXT NOT NULL,
   version TEXT NOT NULL,
+  digest TEXT NOT NULL,
   received INTEGER NOT NULL,
   expires INTEGER NOT NULL,
   invalid INTEGER NOT NULL,

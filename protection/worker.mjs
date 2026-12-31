@@ -12,7 +12,7 @@ const sql = (env, query, ...args) => env.DB.prepare(query).bind(...args);
 const response = (status) => new Response(null, { status });
 const ttl = 10 * 60 * 1000;
 
-function config(env) {
+async function config(env) {
   const p = JSON.parse(env.POLICY);
   if (
     ![p.app, p.repository, p.installation].every(id) ||
@@ -20,7 +20,12 @@ function config(env) {
     !/^[a-zA-Z0-9_-]{1,64}$/.test(p.version)
   )
     throw Error("configuration");
-  return p;
+  // Catch edits that accidentally reuse a version while a check is queued.
+  const digest = await crypto.subtle.digest(
+    "SHA-256",
+    new TextEncoder().encode(env.POLICY),
+  );
+  return { ...p, digest: btoa(String.fromCharCode(...new Uint8Array(digest))) };
 }
 
 async function receive(req, env) {
@@ -45,7 +50,7 @@ async function receive(req, env) {
     ))
   )
     return response(401);
-  const p = config(env);
+  const p = await config(env);
   const e = JSON.parse(new TextDecoder("utf-8", { fatal: true }).decode(bytes));
   const d = e.deployment;
   const name = e.environment;
@@ -80,8 +85,8 @@ async function receive(req, env) {
   const row = await sql(
     env,
     `INSERT INTO checks
-    (key,delivery,deployment,run,environment,sha,version,received,expires,invalid,updated)
-    VALUES (?,?,?,?,?,?,?,?,?,?,?) ON CONFLICT DO NOTHING RETURNING key`,
+    (key,delivery,deployment,run,environment,sha,version,digest,received,expires,invalid,updated)
+    VALUES (?,?,?,?,?,?,?,?,?,?,?,?) ON CONFLICT DO NOTHING RETURNING key`,
     key,
     delivery,
     d.id,
@@ -89,6 +94,7 @@ async function receive(req, env) {
     name,
     d.sha,
     p.version,
+    p.digest,
     now,
     issued + ttl,
     +invalid,
@@ -129,7 +135,12 @@ async function assess(api, p, j) {
   const base = "/actions/runs/" + j.run;
   const run = await api.get(base);
   if (run.id !== j.run || !repo(run.repository, p)) throw Error("run identity");
-  if (j.invalid || j.version !== p.version || rule?.enabled !== true)
+  if (
+    j.invalid ||
+    j.version !== p.version ||
+    j.digest !== p.digest ||
+    rule?.enabled !== true
+  )
     return "policy";
   if (
     !id(rule.actor) ||
@@ -206,7 +217,7 @@ async function assess(api, p, j) {
 }
 
 async function processCheck(env, key) {
-  const p = config(env);
+  const p = await config(env);
   const now = Date.now();
   const j = await sql(
     env,
