@@ -74,11 +74,11 @@ export async function client(policy, pem) {
   );
   if (!token || typeof token !== "string") throw Error("token");
   return {
-    get: (path) => request(token, "/repos/y-writings/templates" + path),
+    get: (path) => request(token, "/repos/yororaji/templates" + path),
     report: (job, comment, state) =>
       request(
         token,
-        "/repos/y-writings/templates/actions/runs/" +
+        "/repos/yororaji/templates/actions/runs/" +
           job.run +
           "/deployment_protection_rule",
         { environment_name: job.environment, comment, state },

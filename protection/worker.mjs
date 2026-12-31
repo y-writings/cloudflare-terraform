@@ -56,7 +56,7 @@ async function receive(req, env) {
   const d = e.deployment;
   const name = e.environment;
   const run = Number(
-    /^https:\/\/api\.github\.com\/repos\/y-writings\/templates\/actions\/runs\/([1-9]\d*)\/deployment_protection_rule$/.exec(
+    /^https:\/\/api\.github\.com\/repos\/yororaji\/templates\/actions\/runs\/([1-9]\d*)\/deployment_protection_rule$/.exec(
       e.deployment_callback_url,
     )?.[1],
   );
