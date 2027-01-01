@@ -5,7 +5,7 @@
 CI の Worker テストには Node.js 組み込みの Web Crypto と SQLite、合成イベントと模擬 API を使います。
 Terraform はロックした provider で構文を検証し、mock_provider による plan で接続を確認します。
 リポジトリ直下で `mise install` 後、初回と lockfile 更新時に
-`npm --prefix protection ci --ignore-scripts` で開発用の依存を入れます。
+`mise run protection:deps` で開発用の依存を入れます。
 `mise run protection:typecheck` は `src/` の JSDoc と Workers の型を使い、
 `tsc --noEmit` で配布ファイルを生成せずに検査します。
 外部 JSON の型は想定する形式を表します。型注釈による実行時の検証はありません。
@@ -124,14 +124,19 @@ App 関連の欄は手順 3 で埋めます。設定に秘密の値を貼り付�
 # 新規のみ
 mise run tfinit
 # 既存の場合は初期化済みの管理端末でここから実行
-mise run tfcheck
-npm --prefix protection ci --ignore-scripts
+mise run protection:deps
 mise run check
 ```
 
 `tfinit` は backend を無効にして lock を読み取り専用で使います。state やバックアップがあれば停止します。
-`tfcheck` は毎回 fmt、validate と mock provider のテストを実行します。
-`check` ではさらに Worker の型検査を行い、Worker、タスク、コメント認可の合成テストを実行します。
+`protection:deps` は npm ci で lockfile から開発用の依存を復元し、インストールスクリプトを無効にします。
+`check` は `tfcheck`（fmt、validate、mock provider のテスト）、Worker の型検査とテスト、
+タスクとコメント認可の合成テストを実行します。
+
+CI も新規環境と同じ順にこの 3 タスクを実行します。
+[workflow](../.github/workflows/protection.yml) では mise 本体の版を固定し、
+Node.js と Terraform の版はローカルと同じ `.mise/config.toml` から取得します。
+検査に使わない Wrangler などは CI にインストールしません。
 
 ## 3. 非公開の承認専用 App と 1Password を準備する
 
