@@ -23,7 +23,7 @@ class SetupTests(unittest.TestCase):
                     "MISE_AUTO_INSTALL": "false", "MISE_TASK_RUN_AUTO_INSTALL": "false",
                     "MISE_TRUSTED_CONFIG_PATHS": tmp.name, "TF_CLI_ARGS": "-invalid"}
         for rel in (".mise/config.toml", "scripts/protection.py", "protection/infra/main.tf",
-                    "protection/worker.mjs", "protection/github.mjs",
+                    "protection/src/worker.mjs", "protection/src/github.mjs",
                     "protection/migrations/0001_checks.sql"):
             (self.root / rel).parent.mkdir(exist_ok=True, parents=True)
             shutil.copy(ROOT / rel, self.root / rel)

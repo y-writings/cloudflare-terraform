@@ -32,7 +32,7 @@ run "worker_bindings" {
       cloudflare_worker_version.gate.compatibility_date == "2026-05-01" &&
       toset([for m in cloudflare_worker_version.gate.modules : m.name]) == toset(["worker.mjs", "github.mjs"]) &&
       alltrue([for m in cloudflare_worker_version.gate.modules :
-        m.content_type == "application/javascript+module" && m.content_base64 == filebase64("../${m.name}")
+        m.content_type == "application/javascript+module" && m.content_base64 == filebase64("../src/${m.name}")
       ])
     )
     error_message = "Expected both ES modules on the public Worker without preview URLs."

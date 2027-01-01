@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import { DatabaseSync } from "node:sqlite";
 import { readFileSync } from "node:fs";
 import { createHmac, generateKeyPairSync, verify } from "node:crypto";
-import worker from "./worker.mjs";
+import worker from "../src/worker.mjs";
 
 const keys = generateKeyPairSync("rsa", { modulusLength: 2048 });
 const commit = "a".repeat(40);
@@ -21,7 +21,7 @@ const callback = path + "/deployment_protection_rule";
 const secret = crypto.randomUUID();
 const rule = { actor: 5, workflow: 6, commit, enabled: true };
 const schema = readFileSync(
-  new URL("./migrations/0001_checks.sql", import.meta.url),
+  new URL("../migrations/0001_checks.sql", import.meta.url),
   "utf8",
 );
 function fixture(t, production = false) {
