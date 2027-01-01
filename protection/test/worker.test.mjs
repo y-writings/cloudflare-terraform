@@ -2,7 +2,12 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { DatabaseSync } from "node:sqlite";
 import { readFileSync } from "node:fs";
-import { createHmac, generateKeyPairSync, verify } from "node:crypto";
+import {
+  createHash,
+  createHmac,
+  generateKeyPairSync,
+  verify,
+} from "node:crypto";
 import worker from "../src/worker.mjs";
 
 const keys = generateKeyPairSync("rsa", { modulusLength: 2048 });
@@ -35,13 +40,11 @@ function fixture(t, production = false) {
   const p = {
     version: "v1",
     repository: repo.id,
-    installation: 12,
-    app: 13,
     probe: { ...rule },
     pilot: {
       ...rule,
       enabled: false,
-      target: "y-writings/pr-title-action",
+      target: "yororaji/pr-title-action",
       source: other,
     },
   };
@@ -90,6 +93,8 @@ function fixture(t, production = false) {
   };
   const branch = { name: "main", protected: true, commit: { sha: commit } };
   const env = {
+    APP_ID: "13",
+    INSTALLATION_ID: "12",
     APP_KEY: keys.privateKey.export({ format: "pem", type: "pkcs8" }),
     WEBHOOK_SECRET: secret,
     get POLICY() {
@@ -172,14 +177,14 @@ function fixture(t, production = false) {
         ),
       );
       const { iss, exp, iat } = JSON.parse(Buffer.from(b, "base64url"));
-      assert.equal(iss, "13");
+      assert.equal(iss, env.APP_ID);
       assert.equal(exp - iat, 360);
     } else assert.equal(auth, "synthetic");
     if (route === f.fail) throw Error("offline");
     switch (route) {
       case "/app":
         return Response.json({ id: f.app });
-      case "/app/installations/12/access_tokens":
+      case "/app/installations/" + env.INSTALLATION_ID + "/access_tokens":
         assert.deepEqual(JSON.parse(opts.body), {
           repository_ids: [repo.id],
           permissions: {
@@ -201,7 +206,7 @@ function fixture(t, production = false) {
           type: "file",
           encoding: "base64",
           content: btoa(
-            'SOURCE = "' + other + '"\nTARGET = "y-writings/pr-title-action"',
+            'SOURCE = "' + other + '"\nTARGET = "yororaji/pr-title-action"',
           ),
         });
       case callback: {
@@ -253,6 +258,9 @@ for (const [label, change] of Object.entries({
   missingOwner: (f) => delete f.e.repository.owner,
   wrongPolicy: (f) => (f.p.repository = ++f.e.repository.id),
   installation: (f) => f.e.installation.id++,
+  missingApp: (f) => delete f.env.APP_ID,
+  unsafeApp: (f) => (f.env.APP_ID = "9007199254740992"),
+  invalidInstallation: (f) => (f.env.INSTALLATION_ID = "1.2e1"),
   environment: (f) => (f.e.environment = "other"),
   mismatch: (f) => (f.e.deployment.environment = pilot),
   missing: (f) => (f.e.deployment = null),
@@ -263,10 +271,10 @@ for (const [label, change] of Object.entries({
       ".com",
       ".com.invalid",
     )),
-  formerOwnerCallback: (f) =>
+  otherOwnerCallback: (f) =>
     (f.e.deployment_callback_url = f.e.deployment_callback_url.replace(
       "/yororaji/",
-      "/y-writings/",
+      "/other-owner/",
     )),
   query: (f) => (f.e.deployment_callback_url += "?x"),
   traversal: (f) =>
@@ -418,4 +426,30 @@ test("enabling a policy cannot authorize an already queued delivery", async (t) 
   f.p.pilot.enabled = true;
   await f.drain();
   assert.equal(f.row().decision, "rejected");
+});
+
+for (const binding of ["APP_ID", "INSTALLATION_ID"]) {
+  test(
+    "queued delivery cannot be approved after changing " + binding,
+    async (t) => {
+      const f = fixture(t);
+      assert.equal(await f.send(), 202);
+      f.env[binding] = "42";
+      if (binding === "APP_ID") f.app = 42;
+      assert.equal(await f.drain(), "ack");
+      assert.equal(f.row().decision, "rejected");
+      assert.equal(f.row().reason, "policy");
+    },
+  );
+}
+
+test("a pending delivery with a legacy policy digest cannot be approved", async (t) => {
+  const f = fixture(t);
+  assert.equal(await f.send(), 202);
+  const legacy = JSON.stringify({ ...f.p, app: 13, installation: 12 });
+  const digest = createHash("sha256").update(legacy).digest("base64");
+  f.db.prepare("UPDATE checks SET digest=?").run(digest);
+  assert.equal(await f.drain(), "ack");
+  assert.equal(f.row().decision, "rejected");
+  assert.equal(f.row().reason, "policy");
 });

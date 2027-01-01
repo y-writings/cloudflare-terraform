@@ -31,12 +31,15 @@ if tool == "op":
         if scenario == "failed read":
             sys.exit(1)
     else:
-        print(json.dumps({
-            "app": 1, "installation": 2, "version": "synthetic-policy-version",
+        policy = {
+            "version": "synthetic-policy-version",
             "repository": 1 if scenario == "wrong repo" else 1201016915,
             "probe": {"actor": 3, "workflow": 4, "commit": "a" * 40, "enabled": scenario == "enabled"},
             "pilot": {"enabled": scenario == "pilot"},
-        }))
+        }
+        if scenario == "upgrade":
+            policy.update(app=21, installation=22)
+        print(json.dumps(policy))
 elif tool == "openssl":
     if args[0] == "pkcs8" and scenario == "conversion":
         sys.exit(1)
@@ -48,7 +51,10 @@ elif tool == "terraform":
         assert os.environ["TF_VAR_account_id"] == account
         assert os.environ["TF_VAR_app_key"].startswith("-----BEGIN PRIVATE KEY-----")
         assert os.environ["TF_VAR_webhook_secret"] == webhook
-        assert json.loads(os.environ["TF_VAR_policy"])["app"] == 1
+        policy = json.loads(os.environ["TF_VAR_policy"])
+        assert "app" not in policy and "installation" not in policy
+        assert os.environ["TF_VAR_app_id"] == "1"
+        assert os.environ["TF_VAR_installation_id"] == "2"
         saved = Path(args[-1].removeprefix("-out="))
         saved.write_text("sensitive plan")
         assert saved.stat().st_mode & 0o077 == 0

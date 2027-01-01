@@ -139,11 +139,19 @@ def check_plan(plan, account, current):
     return summary
 
 
-def preview(account, token, current, secrets, applying):
+def github_id(config, key):
+    value = setting(config, key)
+    require(re.fullmatch("[1-9][0-9]{0,15}", value) and int(value) < 2**53,
+            f"Invalid protection_{key} ID")
+    return value
+
+
+def preview(account, token, current, secrets, app_id, installation_id, applying):
     with TemporaryDirectory() as tmp:
         saved = Path(tmp) / "checked.tfplan"
         run("terraform plan", "terraform", "plan", "-input=false", f"-out={saved}",
             TF_VAR_account_id=account, CLOUDFLARE_API_TOKEN=token,
+            TF_VAR_app_id=app_id, TF_VAR_installation_id=installation_id,
             TF_VAR_app_key=secrets["APP_KEY"], TF_VAR_webhook_secret=secrets["WEBHOOK_SECRET"],
             TF_VAR_policy=secrets["POLICY"])
         digest = hashlib.sha256(saved.read_bytes()).digest()
@@ -174,16 +182,17 @@ def worker_secrets(config, first_version):
             "Expected a random 64-character webhook secret")
     policy = json.loads(read_secret(config, "policy"))
     probe = policy["probe"]
-    ids = [policy["app"], policy["installation"], probe["actor"], probe["workflow"]]
+    ids = [probe["actor"], probe["workflow"]]
     require(all(type(i) is int and 0 < i < 2**53 for i in ids)
-            and str(policy["app"]) == setting(config, "app")
-            and str(policy["installation"]) == setting(config, "installation")
             and policy["repository"] == 1201016915
             and re.fullmatch(r"[A-Za-z0-9_-]{1,64}", policy["version"])
             and re.fullmatch("[0-9a-f]{40}", probe["commit"]) and probe["commit"].strip("0")
             and type(probe["enabled"]) is bool and not (first_version and probe["enabled"])
             and policy["pilot"]["enabled"] is False,
             "Check App and templates policy. Disable pilot and start with probe disabled")
+    # Never forward connection IDs left in an older 1Password item.
+    policy.pop("app", None)
+    policy.pop("installation", None)
     return {"APP_KEY": key, "WEBHOOK_SECRET": webhook, "POLICY": json.dumps(policy).encode()}
 
 
@@ -241,8 +250,10 @@ def main(action):
     if action == "migrate":
         migrate(account, token, current)
     else:
+        app_id = github_id(config, "app")
+        installation_id = github_id(config, "installation")
         secrets = worker_secrets(config, first_version=VERSION not in current)
-        preview(account, token, current, secrets, applying=action == "apply")
+        preview(account, token, current, secrets, app_id, installation_id, applying=action == "apply")
 
 
 if __name__ == "__main__":

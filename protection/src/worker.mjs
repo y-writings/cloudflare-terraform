@@ -29,23 +29,38 @@ const sql = (env, query, ...args) => env.DB.prepare(query).bind(...args);
 const response = (status) => new Response(null, { status });
 const ttl = 10 * 60 * 1000;
 
+/** @param {string} value */
+function bindingId(value) {
+  const number = Number(value);
+  if (!id(number) || String(number) !== value) throw Error("GitHub ID");
+  return number;
+}
+
 /** @param {Env} env */
 async function config(env) {
+  const appId = bindingId(env.APP_ID);
+  const installationId = bindingId(env.INSTALLATION_ID);
   /** @type {Policy} */
   const p = JSON.parse(env.POLICY);
   if (
     p.repository !== 1201016915 || // templates
-    ![p.app, p.installation].every(id) ||
     typeof p.version !== "string" ||
     !/^[a-zA-Z0-9_-]{1,64}$/.test(p.version)
   )
     throw Error("configuration");
-  // Catch edits that accidentally reuse a version while a check is queued.
+  // A queued delivery belongs to both the policy and the receiving installation.
   const digest = await crypto.subtle.digest(
     "SHA-256",
-    new TextEncoder().encode(env.POLICY),
+    new TextEncoder().encode(
+      JSON.stringify([appId, installationId, env.POLICY]),
+    ),
   );
-  return { ...p, digest: btoa(String.fromCharCode(...new Uint8Array(digest))) };
+  return {
+    ...p,
+    appId,
+    installationId,
+    digest: btoa(String.fromCharCode(...new Uint8Array(digest))),
+  };
 }
 
 /**
@@ -91,7 +106,7 @@ async function receive(req, env) {
   if (
     e.action !== "requested" ||
     !repo(e.repository, p) ||
-    e.installation?.id !== p.installation ||
+    e.installation?.id !== p.installationId ||
     ![probe, pilot].includes(name) ||
     !id(run) ||
     typeof e.deployment_callback_url !== "string" ||
@@ -204,7 +219,7 @@ async function assess(api, p, j) {
   )
     return "run";
   if (j.environment === pilot) {
-    if (rule.target !== "y-writings/pr-title-action" || !sha(rule.source))
+    if (rule.target !== "yororaji/pr-title-action" || !sha(rule.source))
       return "pilot";
     const file = /** @type {ScriptFile} */ (
       await api.get("/contents/scripts/sync_pilot.py?ref=" + j.sha)
