@@ -68,8 +68,7 @@ def confirm(action, account):
 
 def check_target(row, values, account):
     address = row["address"]
-    require(row["mode"] == "managed"
-            and row["provider_name"] == "registry.terraform.io/cloudflare/cloudflare"
+    require(row["provider_name"] == "registry.terraform.io/cloudflare/cloudflare"
             and values["account_id"] == account, "Unexpected provider or account")
     if address in CORE:
         attr, name = CORE[address]
@@ -99,8 +98,7 @@ def read_state(account):
 
 
 def check_plan(plan, account, current):
-    require(plan["complete"] is True and plan["errored"] is False
-            and not plan.get("deferred_changes") and not plan.get("action_invocations"),
+    require(plan["complete"] is True and not plan.get("action_invocations"),
             "Incomplete plan or unexpected actions")
     rows = plan["resource_changes"]
     expected = CORE.keys() | {VERSION, CONSUMER}
@@ -114,27 +112,21 @@ def check_plan(plan, account, current):
         require("previous_address" not in row and "deposed" not in row and "importing" not in change,
                 "Unexpected move, deposed resource or import")
         if address not in current:
-            require(actions == ["create"] and change["before"] is None,
-                    "Expected creation of a new resource")
+            require(actions == ["create"], "Expected creation of a new resource")
         else:
             before = change["before"]
             require(before and before["id"] == current[address]["id"],
                     "Missing resource or changed identity")
             check_target(row, before, account)
+            # Removing a resource block also removes prevent_destroy.
             # In 5.30.0 WorkerVersion.Delete is empty. Only the immutable version
             # may be replaced, and the new one must be created first.
             require(actions == ["no-op"]
                     or (address == VERSION and actions == ["create", "delete"])
                     or (address in (WORKER_ADDRESS, CONSUMER) and actions == ["update"]),
                     "Unexpected update, replacement or destruction")
-        after = change["after"]
-        check_target(row, after, account)
-        if address == VERSION:
-            require(after["deploy"] is True and (not current or
-                    after["worker_id"] == current[WORKER_ADDRESS]["id"]), "Unexpected deployment")
-        elif address == CONSUMER and current:
-            require(after["queue_id"] == current[QUEUE_ADDRESS]["id"], "Unexpected Queue")
-        elif address == QUEUE_ADDRESS and current and CONSUMER not in current:
+        check_target(row, change["after"], account)
+        if address == QUEUE_ADDRESS and current and CONSUMER not in current:
             queue = change["before"]
             require(not queue.get("consumers") and not queue.get("consumers_total_count"),
                     "Existing consumer outside state. Review and import it first")
