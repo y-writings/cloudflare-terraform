@@ -73,9 +73,33 @@ def verify_resources(rows, account, *, planned=False):
                 "Wrong Cloudflare resource or account")
 
 
+# Refresh observes Wrangler deployments and D1 migrations even with no planned writes.
+REFRESH_FIELDS = {
+    "cloudflare_worker.gate": {"deployed_on", "updated_on", "references", "subdomain",
+                               "observability", "tags", "logpush", "tail_consumers"},
+    "cloudflare_d1_database.audit": {"file_size", "num_tables"},
+    "cloudflare_queue.checks": {"modified_on", "consumers", "consumers_total_count",
+                                "producers", "producers_total_count"},
+}
+
+
+def check_refresh(drift, rows):
+    refreshed = {row["address"]: row["change"]["before"] for row in rows}
+    for row in drift:
+        address = row["address"]
+        change = row["change"]
+        before, after = change["before"], change["after"]
+        require(change["actions"] == ["update"] and "previous_address" not in row
+                and "deposed" not in row and "importing" not in change
+                and after == refreshed[address] and before["id"] == after["id"],
+                "Unexpected resource identity change")
+        changed = {key for key in before.keys() | after.keys() if before.get(key) != after.get(key)}
+        require(changed <= REFRESH_FIELDS[address], "Unexpected drift outside Wrangler fields")
+
+
 def check_plan(plan, account, expected):
     require(plan["complete"] is True and plan["errored"] is False
-            and not plan.get("resource_drift") and not plan.get("deferred_changes")
+            and not plan.get("deferred_changes")
             and not plan.get("action_invocations"), "Incomplete plan or unexpected drift")
     rows = plan["resource_changes"]
     for row in rows:
@@ -86,6 +110,9 @@ def check_plan(plan, account, expected):
                      else change["before"] == change["after"]),
                 "Unexpected Terraform change")
     verify_resources(rows, account, planned=True)
+    drift = plan.get("resource_drift", [])
+    require(not drift or expected == "no-op", "Unexpected drift during creation")
+    check_refresh(drift, rows)
     require(set(plan["output_changes"]) == {"wrangler"}
             and plan["output_changes"]["wrangler"]["actions"] == [expected],
             "Unexpected output change")

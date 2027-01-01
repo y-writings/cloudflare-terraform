@@ -51,6 +51,7 @@ elif tool == "terraform":
         Path(args[-1].removeprefix("-out=")).write_text("sensitive plan")
     elif args[0] == "show":
         items = []
+        drift = []
         for address, key, value in [
             ("cloudflare_worker.gate", "name", name),
             ("cloudflare_d1_database.audit", "name", db),
@@ -64,6 +65,19 @@ elif tool == "terraform":
             else:
                 row["change"] = {"before": values if state.exists() else None, "after": values,
                                  "actions": ["no-op" if state.exists() else "create"]}
+            if len(args) == 3 and scenario in ("published", "changed id", "settings"):
+                old = values.copy()
+                if key == "queue_name":
+                    values.update(consumers_total_count=1, producers_total_count=1)
+                    if scenario == "changed id":
+                        values["id"] = "other"
+                    if scenario == "settings":
+                        values["settings"] = {"delivery_delay": 2}
+                elif value == db:
+                    values.update(num_tables=2, file_size=1024)
+                else:
+                    values.update(deployed_on="today", updated_on="today", subdomain={"enabled": True})
+                drift.append({**row, "change": {"before": old, "after": values, "actions": ["update"]}})
             items.append(row)
         if scenario == "account":
             values["account_id"] = "cd" * 16
@@ -82,7 +96,7 @@ elif tool == "terraform":
             if scenario == "partial":
                 items.pop()
             print(json.dumps({"complete": True, "errored": False, "resource_changes": items,
-                              "resource_drift": [row] if scenario == "drift" else [],
+                              "resource_drift": [row] if scenario == "drift" else drift,
                               "output_changes": {"wrangler": {
                                   "actions": ["no-op" if state.exists() else "create"]}}}))
     elif args[0] == "apply":

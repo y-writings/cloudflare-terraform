@@ -96,7 +96,7 @@ protection_installation = "2"
         self.task("output")
         self.assertIn("d1 migrations apply DB --remote", self.task("migrate", answer="migrate"))
         self.assertIn("wrangler deploy", self.task("deploy", answer="deploy"))
-        calls = self.task("secrets", answer="secrets")
+        calls = self.task("secrets", "published", answer="secrets")
         self.assertEqual([line.split()[3] for line in calls.splitlines()
                           if line.startswith("wrangler secret put")],
                          ["APP_KEY", "WEBHOOK_SECRET", "POLICY"])
@@ -113,7 +113,8 @@ protection_installation = "2"
     def test_no_partial_upload_on_invalid_inputs(self):
         self.state.touch()
         self.task("output")
-        for scenario in ("failed read", "conversion", "wrong repo", "pilot", "account"):
+        for scenario in ("failed read", "conversion", "wrong repo", "pilot", "account",
+                         "changed id", "settings"):
             with self.subTest(scenario=scenario):
                 calls = self.task("secrets", scenario, answer="secrets", ok=False)
                 self.assertNotIn("wrangler", [line.split()[0] for line in calls.splitlines()])

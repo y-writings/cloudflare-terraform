@@ -92,7 +92,10 @@ mise run protection:deploy
 `apply` はその場で plan を作り直します。対象を再確認し、端末で `apply` と入力したときだけ、
 検査した一時ファイルの一致を確認して適用します。
 [保存済み plan は Terraform 自体が再確認しません](https://developer.hashicorp.com/terraform/cli/commands/apply)。
-既存 3 件がすべて変更なしなら適用を省略します。部分作成、移動、差分や失敗時は停止し、
+既存 3 件がすべて変更なしなら適用を省略します。Wrangler の公開日時や設定、
+D1 のサイズ・テーブル数、Queue の接続情報などは再取得時に変わり得ます。
+同じ資源で適用が不要な場合に限り、指定した項目の変化を許容します。
+部分作成、移動、想定外の差分や失敗時は停止し、
 state と実資源を照合してください。再実行で修復や移行はしません。
 
 `output` は local state と `terraform output -json wrangler` を照合し、
