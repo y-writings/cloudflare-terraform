@@ -17,10 +17,15 @@ INFRA = WORKER / "infra"
 NAME = "templates-deployment-protection"
 DB = NAME + "-audit"
 QUEUE = NAME + "-checks"
-RESOURCES = {
-    "cloudflare_worker.gate": ("name", NAME),
-    "cloudflare_d1_database.audit": ("name", DB),
-    "cloudflare_queue.checks": ("queue_name", QUEUE),
+VERSION = "cloudflare_worker_version.gate"
+CONSUMER = "cloudflare_queue_consumer.checks"
+WORKER_ADDRESS = "cloudflare_worker.gate"
+QUEUE_ADDRESS = "cloudflare_queue.checks"
+DATABASE = "cloudflare_d1_database.audit"
+CORE = {
+    WORKER_ADDRESS: ("name", NAME),
+    DATABASE: ("name", DB),
+    QUEUE_ADDRESS: ("queue_name", QUEUE),
 }
 
 
@@ -61,74 +66,101 @@ def confirm(action, account):
     require(answer == action, "Cancelled")
 
 
-def verify_resources(rows, account, *, planned=False):
-    require(len(rows) == 3 and {r["address"] for r in rows} == RESOURCES.keys(),
-            "Expected exactly the Worker, D1 and Queue")
+def check_target(row, values, account):
+    address = row["address"]
+    require(row["mode"] == "managed"
+            and row["provider_name"] == "registry.terraform.io/cloudflare/cloudflare"
+            and values["account_id"] == account, "Unexpected provider or account")
+    if address in CORE:
+        attr, name = CORE[address]
+        require(values[attr] == name, "Unexpected resource name")
+    elif address == CONSUMER:
+        require(values["script_name"] == NAME and values["type"] == "worker",
+                "Unexpected Queue consumer")
+
+
+def read_state(account):
+    state = json.loads(run("terraform show", "terraform", "show", "-json"))
+    root = state["values"]["root_module"]
+    rows = root["resources"]
+    current = {row["address"]: row["values"] for row in rows}
+    require(not root.get("child_modules") and len(current) == len(rows)
+            and CORE.keys() <= current.keys() <= CORE.keys() | {VERSION, CONSUMER},
+            "Incomplete or unexpected local state. Review before proceeding")
     for row in rows:
-        attr, expected = RESOURCES[row["address"]]
-        values = row["change"]["after"] if planned else row["values"]
-        require(row["mode"] == "managed"
-                and row["provider_name"] == "registry.terraform.io/cloudflare/cloudflare"
-                and values["account_id"] == account and values[attr] == expected,
-                "Wrong Cloudflare resource or account")
+        check_target(row, row["values"], account)
+    if VERSION in current:
+        require(current[VERSION]["worker_id"] == current[WORKER_ADDRESS]["id"],
+                "Unexpected Worker version target")
+    if CONSUMER in current:
+        require(current[CONSUMER]["queue_id"] == current[QUEUE_ADDRESS]["id"],
+                "Unexpected consumer queue")
+    return current
 
 
-# Refresh observes Wrangler deployments and D1 migrations even with no planned writes.
-REFRESH_FIELDS = {
-    "cloudflare_worker.gate": {"deployed_on", "updated_on", "references", "subdomain",
-                               "observability", "tags", "logpush", "tail_consumers"},
-    "cloudflare_d1_database.audit": {"file_size", "num_tables"},
-    "cloudflare_queue.checks": {"modified_on", "consumers", "consumers_total_count",
-                                "producers", "producers_total_count"},
-}
-
-
-def check_refresh(drift, rows):
-    refreshed = {row["address"]: row["change"]["before"] for row in rows}
-    for row in drift:
+def check_plan(plan, account, current):
+    require(plan["complete"] is True and plan["errored"] is False
+            and not plan.get("deferred_changes") and not plan.get("action_invocations"),
+            "Incomplete plan or unexpected actions")
+    rows = plan["resource_changes"]
+    expected = CORE.keys() | {VERSION, CONSUMER}
+    require(len(rows) == len(expected) and {row["address"] for row in rows} == expected,
+            "Unexpected Terraform resources")
+    summary = []
+    for row in rows:
         address = row["address"]
         change = row["change"]
-        before, after = change["before"], change["after"]
-        require(change["actions"] == ["update"] and "previous_address" not in row
-                and "deposed" not in row and "importing" not in change
-                and after == refreshed[address] and before["id"] == after["id"],
-                "Unexpected resource identity change")
-        changed = {key for key in before.keys() | after.keys() if before.get(key) != after.get(key)}
-        require(changed <= REFRESH_FIELDS[address], "Unexpected drift outside Wrangler fields")
+        actions = change["actions"]
+        require("previous_address" not in row and "deposed" not in row and "importing" not in change,
+                "Unexpected move, deposed resource or import")
+        if address not in current:
+            require(actions == ["create"] and change["before"] is None,
+                    "Expected creation of a new resource")
+        else:
+            before = change["before"]
+            require(before and before["id"] == current[address]["id"],
+                    "Missing resource or changed identity")
+            check_target(row, before, account)
+            # In 5.30.0 WorkerVersion.Delete is empty. Only the immutable version
+            # may be replaced, and the new one must be created first.
+            require(actions == ["no-op"]
+                    or (address == VERSION and actions == ["create", "delete"])
+                    or (address in (WORKER_ADDRESS, CONSUMER) and actions == ["update"]),
+                    "Unexpected update, replacement or destruction")
+        after = change["after"]
+        check_target(row, after, account)
+        if address == VERSION:
+            require(after["deploy"] is True and (not current or
+                    after["worker_id"] == current[WORKER_ADDRESS]["id"]), "Unexpected deployment")
+        elif address == CONSUMER and current:
+            require(after["queue_id"] == current[QUEUE_ADDRESS]["id"], "Unexpected Queue")
+        elif address == QUEUE_ADDRESS and current and CONSUMER not in current:
+            queue = change["before"]
+            require(not queue.get("consumers") and not queue.get("consumers_total_count"),
+                    "Existing consumer outside state. Review and import it first")
+        if actions != ["no-op"]:
+            summary.append(f"{address}: {' then '.join(actions)}")
+    # Upgrading from the former Wrangler configuration removes its state output.
+    for name, change in plan.get("output_changes", {}).items():
+        require(name == "wrangler" and change["actions"] == ["delete"], "Unexpected output")
+        summary.append("Remove obsolete Wrangler output from state")
+    return summary
 
 
-def check_plan(plan, account, expected):
-    require(plan["complete"] is True and plan["errored"] is False
-            and not plan.get("deferred_changes")
-            and not plan.get("action_invocations"), "Incomplete plan or unexpected drift")
-    rows = plan["resource_changes"]
-    for row in rows:
-        change = row["change"]
-        require(change["actions"] == [expected] and "previous_address" not in row
-                and "deposed" not in row and "importing" not in change
-                and (change["before"] is None if expected == "create"
-                     else change["before"] == change["after"]),
-                "Unexpected Terraform change")
-    verify_resources(rows, account, planned=True)
-    drift = plan.get("resource_drift", [])
-    require(not drift or expected == "no-op", "Unexpected drift during creation")
-    check_refresh(drift, rows)
-    require(set(plan["output_changes"]) == {"wrangler"}
-            and plan["output_changes"]["wrangler"]["actions"] == [expected],
-            "Unexpected output change")
-
-
-def preview(account, token, applying=False, existing=False):
-    action = "no-op" if existing else "create"
+def preview(account, token, current, secrets, applying):
     with TemporaryDirectory() as tmp:
         saved = Path(tmp) / "checked.tfplan"
         run("terraform plan", "terraform", "plan", "-input=false", f"-out={saved}",
-            TF_VAR_account_id=account, CLOUDFLARE_API_TOKEN=token)
+            TF_VAR_account_id=account, CLOUDFLARE_API_TOKEN=token,
+            TF_VAR_app_key=secrets["APP_KEY"], TF_VAR_webhook_secret=secrets["WEBHOOK_SECRET"],
+            TF_VAR_policy=secrets["POLICY"])
         digest = hashlib.sha256(saved.read_bytes()).digest()
         plan = json.loads(run("terraform show", "terraform", "show", "-json", saved))
-        check_plan(plan, account, action)
-        print(f"{action}: {NAME}, {DB}, {QUEUE} (account ending {account[-6:]})")
-        if applying and not existing:
+        summary = check_plan(plan, account, current)
+        print(f"{NAME} (account ending {account[-6:]})")
+        print("Probe enabled:", json.loads(secrets["POLICY"])["probe"]["enabled"])
+        print(*summary or ["No changes"], sep="\n")
+        if applying and summary:
             confirm("apply", account)
             require(hashlib.sha256(saved.read_bytes()).digest() == digest,
                     "Plan changed since review")
@@ -136,30 +168,7 @@ def preview(account, token, applying=False, existing=False):
                 CLOUDFLARE_API_TOKEN=token)
 
 
-def wrangler_config(account):
-    state = json.loads(run("terraform show", "terraform", "show", "-json"))
-    root = state["values"]["root_module"]
-    require(not root.get("child_modules"), "Unexpected modules")
-    verify_resources(root["resources"], account)
-    db = next(r["values"]["id"] for r in root["resources"]
-              if r["address"] == "cloudflare_d1_database.audit")
-    require(re.fullmatch(r"[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}", db)
-            and db.replace("-", "").strip("0"), "Invalid D1 ID")
-    output = json.loads(run("terraform output", "terraform", "output", "-json", "wrangler"))
-    require(output == {
-        "name": NAME, "main": "worker.mjs", "compatibility_date": "2026-05-01",
-        "workers_dev": True, "preview_urls": False,
-        "d1_databases": [{"binding": "DB", "database_name": DB, "database_id": db}],
-        "queues": {
-            "producers": [{"binding": "CHECKS", "queue": QUEUE}],
-            "consumers": [{"queue": QUEUE, "max_batch_size": 1,
-                           "max_batch_timeout": 1, "max_retries": 4}],
-        },
-    }, "Unexpected Wrangler bindings")
-    return json.dumps({**output, "account_id": account}, indent=2) + "\n"
-
-
-def initial_secrets(config):
+def worker_secrets(config, first_version):
     pem = run("op document get", "op", "document", "get", setting(config, "document"),
               "--vault", setting(config, "vault"))
     require(pem.strip(), "Empty App key")
@@ -180,39 +189,28 @@ def initial_secrets(config):
             and policy["repository"] == 1201016915
             and re.fullmatch(r"[A-Za-z0-9_-]{1,64}", policy["version"])
             and re.fullmatch("[0-9a-f]{40}", probe["commit"]) and probe["commit"].strip("0")
-            and probe["enabled"] is False and policy["pilot"]["enabled"] is False,
-            "Expected the disabled initial policy for templates and the configured App")
+            and type(probe["enabled"]) is bool and not (first_version and probe["enabled"])
+            and policy["pilot"]["enabled"] is False,
+            "Check App and templates policy. Disable pilot and start with probe disabled")
     return {"APP_KEY": key, "WEBHOOK_SECRET": webhook, "POLICY": json.dumps(policy).encode()}
 
 
-def publish(action, config, account, token, bindings):
-    require((WORKER / "wrangler.json").read_text() == bindings,
-            "Stale Wrangler configuration. Run protection:output")
-    secrets = initial_secrets(config) if action == "secrets" else {}
-    confirm(action, account)
-    # Use only the checked bindings and sources, isolated from local .env and Wrangler overrides.
+def migrate(account, token, current):
+    require(current, "Local state required")
+    db = current[DATABASE]["id"]
+    require(re.fullmatch(r"[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}", db)
+            and db.replace("-", "").strip("0"), "Invalid D1 ID")
+    confirm("migrate", account)
     with TemporaryDirectory() as tmp:
         folder = Path(tmp)
-        (folder / "wrangler.json").write_text(bindings)
-
-        def wrangler(*args, data=b""):
-            return run("wrangler " + args[0], "wrangler", *args, "--config", "wrangler.json",
-                cwd=folder, data=data, CLOUDFLARE_ACCOUNT_ID=account,
-                CLOUDFLARE_API_TOKEN=token, WRANGLER_WRITE_LOGS="false",
-                WRANGLER_SEND_METRICS="false")
-
-        if action == "migrate":
-            shutil.copytree(WORKER / "migrations", folder / "migrations")
-            wrangler("d1", "migrations", "apply", "DB", "--remote", "--force")
-        elif action == "deploy":
-            for source in ("worker.mjs", "github.mjs"):
-                shutil.copy(WORKER / source, folder)
-            wrangler("deploy")
-        else:
-            require(json.loads(wrangler("secret", "list", "--format", "json")) == [],
-                    "Worker already has secrets. Review before proceeding")
-            for name, data in secrets.items():
-                wrangler("secret", "put", name, data=data)
+        (folder / "wrangler.json").write_text(json.dumps({
+            "account_id": account,
+            "d1_databases": [{"binding": "DB", "database_name": DB, "database_id": db}],
+        }))
+        shutil.copytree(WORKER / "migrations", folder / "migrations")
+        run("wrangler d1", "wrangler", "d1", "migrations", "apply", "DB", "--remote",
+            "--force", "--config", "wrangler.json", cwd=folder, CLOUDFLARE_ACCOUNT_ID=account,
+            CLOUDFLARE_API_TOKEN=token, WRANGLER_WRITE_LOGS="false", WRANGLER_SEND_METRICS="false")
 
 
 def main(action):
@@ -235,7 +233,7 @@ def main(action):
             run("terraform " + args[0], "terraform", *args)
         return
 
-    require(action in {"plan", "apply", "output", "migrate", "deploy", "secrets"},
+    require(action in {"plan", "apply", "migrate"},
             "Unknown task")
     local = ROOT / ".mise/config.local.toml"
     require(local.is_file(), "Create .mise/config.local.toml from the example")
@@ -244,21 +242,15 @@ def main(action):
     require(re.fullmatch("[a-f0-9]{32}", account) and len(set(account)) > 1,
             "Invalid Cloudflare account ID")
     require(existing or not list(INFRA.glob("*tfstate*")), "Missing state with backup present")
-    bindings = wrangler_config(account) if existing else None
-    if action == "output":
-        require(existing, "Local state required")
-        with TemporaryDirectory(dir=WORKER) as tmp:
-            file = Path(tmp) / "wrangler.json"
-            file.write_text(bindings)
-            file.replace(WORKER / "wrangler.json")
-        return
-    require(existing or action in {"plan", "apply"}, "Local state required")
+    current = read_state(account) if existing else {}
     token = read_secret(config, "token")
     require(re.fullmatch(rb"[a-zA-Z0-9_-]{32,}", token) and len(set(token)) > 1,
             "Invalid Cloudflare token")
-    preview(account, token, applying=action == "apply", existing=existing)
-    if action in {"migrate", "deploy", "secrets"}:
-        publish(action, config, account, token, bindings)
+    if action == "migrate":
+        migrate(account, token, current)
+    else:
+        secrets = worker_secrets(config, first_version=VERSION not in current)
+        preview(account, token, current, secrets, applying=action == "apply")
 
 
 if __name__ == "__main__":

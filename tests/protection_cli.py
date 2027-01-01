@@ -32,9 +32,9 @@ if tool == "op":
             sys.exit(1)
     else:
         print(json.dumps({
-            "app": 1, "installation": 2, "version": "v1",
+            "app": 1, "installation": 2, "version": "synthetic-policy-version",
             "repository": 1 if scenario == "wrong repo" else 1201016915,
-            "probe": {"actor": 3, "workflow": 4, "commit": "a" * 40, "enabled": False},
+            "probe": {"actor": 3, "workflow": 4, "commit": "a" * 40, "enabled": scenario == "enabled"},
             "pilot": {"enabled": scenario == "pilot"},
         }))
 elif tool == "openssl":
@@ -46,39 +46,58 @@ elif tool == "terraform":
     if args[0] == "plan":
         assert os.environ["CLOUDFLARE_API_TOKEN"] == token
         assert os.environ["TF_VAR_account_id"] == account
-        Path(args[-1].removeprefix("-out=")).write_text("sensitive plan")
+        assert os.environ["TF_VAR_app_key"].startswith("-----BEGIN PRIVATE KEY-----")
+        assert os.environ["TF_VAR_webhook_secret"] == webhook
+        assert json.loads(os.environ["TF_VAR_policy"])["app"] == 1
+        saved = Path(args[-1].removeprefix("-out="))
+        saved.write_text("sensitive plan")
+        assert saved.stat().st_mode & 0o077 == 0
+        assert saved.parent.stat().st_mode & 0o077 == 0
+        print(os.environ["TF_VAR_policy"])
+        print(webhook, file=sys.stderr)
+        if scenario == "provider failure":
+            sys.exit(1)
     elif args[0] == "show":
+        resources = {
+            "cloudflare_worker.gate": {"name": name, "id": "worker"},
+            "cloudflare_d1_database.audit": {"name": db, "id": uuid},
+            "cloudflare_queue.checks": {"queue_name": queue, "id": "queue"},
+            "cloudflare_worker_version.gate": {"worker_id": "worker", "id": "version", "deploy": True},
+            "cloudflare_queue_consumer.checks": {
+                "queue_id": "queue", "id": "consumer", "type": "worker", "script_name": name,
+            },
+        }
+        legacy = scenario in ("upgrade", "existing consumer")
+        if scenario == "existing consumer":
+            resources["cloudflare_queue.checks"]["consumers_total_count"] = 1
+        if scenario == "partial":
+            del resources["cloudflare_queue.checks"]
         items = []
-        drift = []
-        for address, key, value in [
-            ("cloudflare_worker.gate", "name", name),
-            ("cloudflare_d1_database.audit", "name", db),
-            ("cloudflare_queue.checks", "queue_name", queue),
-        ]:
-            values = {"account_id": account, key: value, "id": uuid}
+        for address, values in resources.items():
+            values["account_id"] = "cd" * 16 if scenario == "account" else account
             row = {"address": address, "mode": "managed",
                    "provider_name": "registry.terraform.io/cloudflare/cloudflare"}
+            managed = state.exists() and not (legacy and values["id"] in ("consumer", "version"))
             if len(args) == 2:
+                if not managed:
+                    continue
                 row["values"] = values
             else:
-                row["change"] = {"before": values if state.exists() else None, "after": values,
-                                 "actions": ["no-op" if state.exists() else "create"]}
-            if len(args) == 3 and scenario in ("published", "changed id", "settings"):
-                old = values.copy()
-                if key == "queue_name":
-                    values.update(consumers_total_count=1, producers_total_count=1)
-                    if scenario == "changed id":
-                        values["id"] = "other"
-                    if scenario == "settings":
-                        values["settings"] = {"delivery_delay": 2}
-                elif value == db:
-                    values.update(num_tables=2, file_size=1024)
-                else:
-                    values.update(deployed_on="today", updated_on="today", subdomain={"enabled": True})
-                drift.append({**row, "change": {"before": old, "after": values, "actions": ["update"]}})
+                actions = ["no-op"] if managed else ["create"]
+                row["change"] = {"before": values.copy() if managed else None,
+                                 "after": values, "actions": actions}
+                if scenario == "replace " + values["id"]:
+                    row["change"]["actions"] = ["create", "delete"]
+                if scenario == "redeploy" and values["id"] == "version":
+                    row["change"]["actions"] = ["create", "delete"]
+                    values["id"] = "new-version"
+                if scenario == "update" and values["id"] in ("worker", "consumer"):
+                    row["change"]["actions"] = ["update"]
+                if scenario == "wrong queue" and values["id"] == "consumer":
+                    values["queue_id"] = "other"
+                if scenario == "wrong worker" and values["id"] == "version":
+                    values["worker_id"] = "other"
             items.append(row)
-        if scenario == "account":
-            values["account_id"] = "cd" * 16
         if len(args) == 2:
             print(json.dumps({"values": {"root_module": {"resources": items}}}))
         else:
@@ -86,45 +105,32 @@ elif tool == "terraform":
             if scenario == "tamper":
                 Path(args[-1]).write_text("changed")
             if scenario == "move":
-                row["previous_address"] = "cloudflare_queue.old"
+                row["previous_address"] = "cloudflare_queue_consumer.old"
             if scenario == "import":
                 row["change"]["importing"] = {"id": "other"}
-            if scenario in ("update", "delete", "replace"):
-                row["change"]["actions"] = ["delete", "create"] if scenario == "replace" else [scenario]
-            if scenario == "partial":
-                items.pop()
+            if scenario == "delete":
+                row["change"]["actions"] = ["delete"]
+            if scenario == "delete first":
+                items[3]["change"]["actions"] = ["delete", "create"]
+            if scenario == "changed id":
+                row["change"]["before"]["id"] = "other"
+            if scenario == "drift":
+                items[1]["change"]["before"] = None
+                items[1]["change"]["actions"] = ["create"]
             print(json.dumps({"complete": True, "errored": False, "resource_changes": items,
-                              "resource_drift": [row] if scenario == "drift" else drift,
-                              "output_changes": {"wrangler": {
-                                  "actions": ["no-op" if state.exists() else "create"]}}}))
+                              "output_changes": {"wrangler": {"actions": ["delete"]}} if legacy else {}}))
     elif args[0] == "apply":
         assert args[1] == "-input=false" and Path(args[2]).read_text() == "sensitive plan"
+        assert "TF_VAR_policy" not in os.environ
         state.touch()
-    elif args[0] == "output":
-        assert args == ["output", "-json", "wrangler"]
-        print(json.dumps({
-            "name": name, "main": "worker.mjs", "compatibility_date": "2026-05-01",
-            "workers_dev": True, "preview_urls": False,
-            "d1_databases": [{"binding": "DB", "database_name": db, "database_id": uuid}],
-            "queues": {"producers": [{"binding": "CHECKS", "queue": queue}],
-                       "consumers": [{"queue": queue, "max_batch_size": 1,
-                                      "max_batch_timeout": 1, "max_retries": 4}]},
-        }))
+    else:
+        assert args[0] in ("init", "validate", "fmt", "test")
 elif tool == "wrangler":
     assert os.environ["CLOUDFLARE_API_TOKEN"] == token
     assert os.environ["WRANGLER_WRITE_LOGS"] == "false"
-    assert json.loads(Path("wrangler.json").read_text())["account_id"] == account
-    if args[0] == "d1":
-        assert Path("migrations/0001_checks.sql").exists()
-    if args[0] == "deploy":
-        assert Path("worker.mjs").exists() and Path("github.mjs").exists()
-    if args[:2] == ["secret", "list"]:
-        print("[]")
-    if args[:2] == ["secret", "put"]:
-        data = sys.stdin.read()
-        if args[2] == "APP_KEY":
-            assert data.startswith("-----BEGIN PRIVATE KEY-----")
-        elif args[2] == "WEBHOOK_SECRET":
-            assert data == webhook
-        else:
-            assert json.loads(data)["app"] == 1
+    assert args == ["d1", "migrations", "apply", "DB", "--remote", "--force", "--config", "wrangler.json"]
+    assert Path("migrations/0001_checks.sql").exists()
+    assert json.loads(Path("wrangler.json").read_text()) == {
+        "account_id": account,
+        "d1_databases": [{"binding": "DB", "database_name": db, "database_id": uuid}],
+    }

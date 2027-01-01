@@ -18,7 +18,7 @@ description = "Check Terraform formatting, validation and mock bindings after tf
 run = "python3 scripts/protection.py check"
 
 [tasks."protection:plan"]
-description = "Check the three resources without writing state"
+description = "Preview Protection infrastructure and Worker changes"
 run = "python3 scripts/protection.py plan"
 
 [tasks."protection:apply"]
@@ -26,24 +26,10 @@ description = "Check a fresh plan and confirm it at the terminal"
 raw = true
 run = "python3 scripts/protection.py apply"
 
-[tasks."protection:output"]
-description = "Generate wrangler.json from verified local state"
-run = "python3 scripts/protection.py output"
-
 [tasks."protection:migrate"]
-description = "Apply the remote D1 migrations"
+description = "Apply pending remote D1 migrations with Wrangler"
 raw = true
 run = "python3 scripts/protection.py migrate"
-
-[tasks."protection:deploy"]
-description = "Deploy the Protection Worker"
-raw = true
-run = "python3 scripts/protection.py deploy"
-
-[tasks."protection:secrets"]
-description = "Install the App key, webhook secret and disabled policy in order"
-raw = true
-run = "python3 scripts/protection.py secrets"
 
 [tasks.check]
 depends = ["tfcheck", "protection:test"]

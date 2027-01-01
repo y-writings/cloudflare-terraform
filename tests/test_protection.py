@@ -79,46 +79,63 @@ protection_installation = "2"
                 os.close(master)
                 os.close(slave)
         self.assertEqual(result.returncode == 0, ok, output)
-        for hidden in ("private-token", "hidden diagnostic", "sensitive plan", "aB2Z", "PRIVATE KEY"):
+        for hidden in ("private-token", "hidden diagnostic", "sensitive plan", "aB2Z", "PRIVATE KEY",
+                       "synthetic-policy-version"):
             self.assertNotIn(hidden, output)
-        return calls.read_text()
+        trace = calls.read_text()
+        for line in trace.splitlines():
+            if line.startswith("terraform plan "):
+                self.assertFalse(Path(line.split("-out=")[1]).exists())
+        return trace
 
     def test_flow(self):
         self.assertIn("-lockfile=readonly", self.task("tfinit"))
         self.assertIn("terraform validate", self.task("tfcheck"))
         calls = self.task("plan")
         self.assertNotIn("terraform apply", calls)
-        self.assertEqual([line for line in calls.splitlines() if line.startswith("op ")],
-                         ["op read --no-newline op://test/item/token"])
+        self.assertNotIn("wrangler", calls)
+        self.assertEqual([line for line in calls.splitlines() if line.startswith("op ")], [
+            "op read --no-newline op://test/item/token", "op document get key --vault test",
+            "op read --no-newline op://test/item/webhook", "op read --no-newline op://test/item/policy",
+        ])
         self.assertNotIn("terraform apply", self.task("apply", ok=False))
         self.assertNotIn("terraform apply", self.task("apply", answer="no", ok=False))
         self.assertIn("terraform apply", self.task("apply", answer="apply"))
         self.assertNotIn("terraform apply", self.task("apply"))
         self.assertNotIn("terraform init", self.task("tfinit", ok=False))
-        self.task("output")
-        self.assertIn("d1 migrations apply DB --remote", self.task("migrate", answer="migrate"))
-        self.assertIn("wrangler deploy", self.task("deploy", answer="deploy"))
-        calls = self.task("secrets", "published", answer="secrets")
-        self.assertEqual([line.split()[3] for line in calls.splitlines()
-                          if line.startswith("wrangler secret put")],
-                         ["APP_KEY", "WEBHOOK_SECRET", "POLICY"])
+        calls = self.task("migrate", answer="migrate")
+        self.assertIn("d1 migrations apply DB --remote", calls)
+        self.assertNotIn("op document", calls)
+        self.assertNotIn("terraform plan", calls)
+        self.assertNotIn("wrangler", self.task("migrate", "account", answer="migrate", ok=False))
 
-    def test_stop_before_apply(self):
-        for scenario in ("update", "delete", "replace", "move", "drift", "import",
-                         "partial", "account", "tamper", "empty"):
+    def test_redeploy(self):
+        self.state.touch()
+        for scenario in ("upgrade", "redeploy", "update"):
+            with self.subTest(scenario=scenario):
+                calls = self.task("apply", scenario, answer="apply")
+                self.assertIn("terraform apply", calls)
+                self.assertNotIn("wrangler", calls)
+        self.assertNotIn("terraform apply", self.task("apply", "redeploy", answer="no", ok=False))
+
+    def test_protect_existing_resources(self):
+        self.state.touch()
+        for scenario in ("delete", "delete first", "replace worker", "replace queue",
+                         "replace consumer", "replace 12345678-1234-1234-1234-123456789abc",
+                         "wrong queue", "wrong worker", "changed id", "drift", "existing consumer"):
             with self.subTest(scenario=scenario):
                 calls = self.task("apply", scenario, answer="apply", ok=False)
                 self.assertNotIn("terraform apply", calls)
-        self.config.write_text(self.config.read_text().replace("ab" * 16, "<account>"))
-        self.assertEqual(self.task("plan", ok=False), "")
 
-    def test_no_partial_upload_on_invalid_inputs(self):
-        self.state.touch()
-        self.task("output")
-        for scenario in ("failed read", "conversion", "wrong repo", "pilot", "account",
-                         "changed id", "settings"):
+    def test_stop_before_apply(self):
+        for scenario in ("move", "import", "partial", "account", "tamper", "empty",
+                         "failed read", "conversion", "wrong repo", "enabled", "pilot",
+                         "provider failure"):
             with self.subTest(scenario=scenario):
-                calls = self.task("secrets", scenario, answer="secrets", ok=False)
-                self.assertNotIn("wrangler", [line.split()[0] for line in calls.splitlines()])
-        (self.root / "protection/wrangler.json").write_text("{}")
-        self.assertNotIn("wrangler deploy", self.task("deploy", answer="deploy", ok=False))
+                calls = self.task("apply", scenario, answer="apply", ok=False)
+                self.assertNotIn("terraform apply", calls)
+        original = self.config.read_text()
+        self.config.write_text(original.replace("ab" * 16, "<account>"))
+        self.assertEqual(self.task("plan", ok=False), "")
+        self.config.write_text(original.replace("protection_policy =", "missing ="))
+        self.assertNotIn("terraform plan", self.task("plan", ok=False))

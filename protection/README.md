@@ -28,14 +28,45 @@ Terraform はロックした provider で構文を検証し、mock_provider に�
   再試行も消費します。自動課金への移行は行いません。
 - ローカル専用の期限付き Cloudflare API トークンを対象アカウントに限定して用意します。
   Workers Scripts Edit、D1 Edit、Queues Edit を用途別に絞り、DNS、Zone、課金管理は付与しません。
-  トークンは 1Password に保存します。既に同名の Worker、DB、Queue があれば中止します。
+  トークンは 1Password に保存します。
 
-## 2. 空の Worker、D1、Queue を管理端末で作る
+## 2. 管理端末と既存資源を確認する
 
-[Cloudflare の IaC ガイド](https://developers.cloudflare.com/workers/platform/infrastructure-as-code/)
-に沿って Terraform は Worker 本体と D1、Queue を所有します。
-Wrangler がコード、バージョン、公開設定、binding、consumer、秘密、DB 内のスキーマを管理します。
-Terraform で Worker のバージョンや秘密を管理しません。
+### Terraform で配備し、Wrangler で SQL を適用する
+
+[worker.mjs](worker.mjs) と [github.mjs](github.mjs) はビルド不要の ES modules です。
+Durable Objects はなく、公開は管理者が必要なときだけ行います。
+[infra/main.tf](infra/main.tf) でコード、接続先、秘密、公開を一緒に変更します。
+[Terraform と Wrangler][iac] が同じ属性を更新して差分を戻し合うことを避けます。
+
+- Terraform は Worker 本体、監査用 D1、検査用 Queue と、次の 2 資源を管理します。
+  [Worker の版][version] に両ファイル、互換日、DB と CHECKS の binding、
+  3 件の `secret_text` を含め、`deploy = true` で新しい版に全トラフィックを切り替えます。
+  [Queue consumer][consumer] は公開後に接続し、最大 1 件、待ち時間 1 秒、再試行 4 回にします。
+- Wrangler の担当はアプリの状態を変える [D1 の SQL](migrations/) だけです。
+  旧 `protection:output`、`protection:deploy`、`protection:secrets` は廃止しました。
+  手元の旧 `wrangler.json` は使用しません。手動での再公開や秘密の上書きも避けます。
+- GitHub App、Webhook と Environment の保護は管理者が設定します。
+  独自ドメイン、DNS レコード、Zone のルートは使用しません。
+
+### アカウント共通の workers.dev 名
+
+[共通名][routing] は管理者がダッシュボードで確認し、既存の名前を維持します。
+変更すると同じアカウントで workers.dev を使う他の Worker の URL にも影響します。
+変更前に利用先を棚卸しし、Webhook の宛先も確認してください。
+
+固定版 5.30.0 の [provider 登録一覧][provider] には、共通名の resource も data source もなく、
+既存名を import できません。[script 用の import ID][script] は
+`<account_id>/<script_name>` です。この資源と [Worker の subdomain 属性][worker] は
+個別の公開設定を扱います。Terraform の Worker 本体で `subdomain.enabled = true`、
+`previews_enabled = false` とし、script 用の別資源は作りません。
+
+共通名の API は [GET][get] に Workers Scripts Read または Write など、
+[PUT][put] に Workers Scripts Write または Workers Admin が必要です。
+手順 1 の [Workers Scripts Edit][permissions] は対象アカウントで両方を満たす書き込み権限です。
+実際のトークンの範囲は管理者が確認してください。この手順で共通名を作成・改名しません。
+将来 provider が対応したら、共通名は Git 管理外の `.mise/config.local.toml` からタスク経由で渡します。
+この構成とは分けて既存名を取り込み、変更なしを確認してから管理を移します。現時点では設定不要です。
 
 ### Mac と state を確認する
 
@@ -46,14 +77,31 @@ Python 3.11 以降の `python3`、OpenSSL、[1Password CLI 2](https://developer.
 を用意し、デスクトップアプリとの連携で対象の保管庫を開けるようにします。
 `check` の既存テストには jq と PyYAML も必要です。
 
-この構成では **local state を継続** します。管理端末を一台に限定し、同時操作を避けます。
+**秘密の値が local state と保存 plan に残ります。** gh-terraform と共通の運用上の課題です。
+[`sensitive`][sensitive] は表示を抑えるだけです。state、バックアップ、一時領域は
+管理者だけが読める暗号化領域に置き、管理端末を一台に限定して同時操作を避けます。
+生の plan、`terraform show -json`、デバッグログや障害時のダンプを表示・共有しません。
+異常終了後は残った一時 plan やダンプを機密として扱い、確認後に安全に処分します。
 `protection/infra/terraform.tfstate` とバックアップは暗号化し、別途復元できるよう保管します。
 別端末や別 backend を含め既存の管理履歴がある場合、新規手順を始めないでください。
 既存 state は移動・削除せず、保管先、lineage、serial、アカウントと実資源を照合します。
 GCS への移行は保管先と権限、復旧方法を別途審査してから行います。
 state が見つからない場合も、新規と判断して初期化してはいけません。
 
-### 初回の準備
+### 新規と移行を区別する
+
+- 新規の場合は、対象アカウントに同名の Worker、DB、Queue がないことを確認します。
+- 既存または途中の場合は、Webhook を停止し、保留中の要求と Queue を確認します。
+  暗号化バックアップを確保し、state の 3 資源と実際の ID、現行の版、秘密の参照先、
+  consumer と適用済み SQL を照合します。3 資源の Terraform アドレスは維持します。
+  旧 output の削除は state 内だけです。既存の版を流用せず、手順 4 で新しい版を公開します。
+- 以前の consumer があれば重複作成せず、別途承認した移行で先に
+  `cloudflare_queue_consumer.checks` に [既存 ID][consumer] を取り込みます。
+  import ID は `<account_id>/<queue_id>/<consumer_id>` です。
+  実資源と state が一致しない場合や 3 資源が揃わない場合は通常手順を中断し、
+  別途復旧・取り込みを審査します。state を消してやり直さないでください。
+
+### ツールの準備
 
 ```bash
 mise install
@@ -67,45 +115,20 @@ Git 管理外の `.mise/config.local.toml` で、対象の account ID は `prote
 App 関連の欄は手順 3 で埋めます。設定に秘密の値を貼り付けず、環境変数にも export しません。
 
 ```bash
+# 新規のみ
 mise run tfinit
+# 既存の場合は初期化済みの管理端末でここから実行
 mise run tfcheck
 mise run check
-mise run protection:plan
 ```
 
-`tfinit` は既存の state やバックアップがあれば停止します。
-`tfcheck` は fmt、validate と mock provider のテストを実行します。
-`check` はこれに Worker、タスク、コメント認可のテストを加えます。
-`plan` では表示された account ID の末尾と資源名を確認します。
-新規では Worker、D1、Queue の 3 件の作成だけが許可されます。
-同名資源が存在しないことを管理画面でも再確認してください。
+`tfinit` は backend を無効にして lock を読み取り専用で使います。state やバックアップがあれば停止します。
+`tfcheck` は毎回 fmt、validate と mock provider のテストを実行します。
+`check` はこれに Worker、タスク、コメント認可の合成テストを加えます。
 
-### 作成と公開
+## 3. 非公開の承認専用 App と 1Password を準備する
 
-```bash
-mise run protection:apply
-mise run protection:output
-mise run protection:migrate
-mise run protection:deploy
-```
-
-`apply` はその場で plan を作り直します。対象を再確認し、端末で `apply` と入力したときだけ、
-検査した一時ファイルの一致を確認して適用します。
-[保存済み plan は Terraform 自体が再確認しません](https://developer.hashicorp.com/terraform/cli/commands/apply)。
-既存 3 件がすべて変更なしなら適用を省略します。Wrangler の公開日時や設定、
-D1 のサイズ・テーブル数、Queue の接続情報などは再取得時に変わり得ます。
-同じ資源で適用が不要な場合に限り、指定した項目の変化を許容します。
-部分作成、移動、想定外の差分や失敗時は停止し、
-state と実資源を照合してください。再実行で修復や移行はしません。
-
-`output` は local state と `terraform output -json wrangler` を照合し、
-`protection/wrangler.json` を生成します。以降は毎回、変更なしと設定の一致が必要です。
-`migrate` と入力すると DB に未適用の SQL をリモート適用します。事前に migrations をレビューしてください。
-`deploy` と入力すると Worker を公開します。処理中の CLI 出力は秘密保護のため非表示です。
-管理画面で Worker、DB、Queue の接続と workers.dev URL を確認します。
-未設定の Worker は承認しません。設定、state、plan、秘密をコミットしません。
-
-## 3. 非公開の承認専用 App を登録する
+既存の専用 App がある場合は再作成せず、以下の設定と保管済みの値を確認します。
 
 [個人アカウントの登録画面](https://github.com/settings/apps/new) で所有者を確認し、
 専用の一意な名前とリポジトリのホーム URL を入力します。以下は画面入力用の manifest 案です。
@@ -117,7 +140,7 @@ Webhook は当初無効にします。OAuth ログインやユーザー認可は
   "url": "https://github.com/yororaji/cloudflare-terraform",
   "public": false,
   "hook_attributes": {
-    "url": "https://templates-deployment-protection.visros.workers.dev/github",
+    "url": "https://templates-deployment-protection.<subdomain>.workers.dev/github",
     "active": false
   },
   "default_permissions": {
@@ -130,7 +153,7 @@ Webhook は当初無効にします。OAuth ログインやユーザー認可は
 }
 ```
 
-上の `visros` は URL の例です。登録時は手順 2 で確認した実際のホスト名を使います。
+登録時は `<subdomain>` を既存の共通名に置き換え、公開後に実際のホスト名と照合します。
 
 - Only on this account を選び、SSL 検証を有効にします。Administration、Pull requests、
   Actions write、Contents write は不要です。既存の同期用 App は流用しません。
@@ -149,21 +172,38 @@ Webhook は当初無効にします。OAuth ログインやユーザー認可は
 ローカル設定に App ID、installation ID、秘密鍵の保管庫と Document 名、
 Webhook secret と policy のフィールド参照を記入します。App の Webhook は無効のままにします。
 
+## 4. 配備してから D1 のスキーマを準備する
+
 ```bash
-mise run protection:secrets
+mise run protection:plan
+mise run protection:apply
+mise run protection:migrate
 ```
 
-タスクは `op document get` で鍵を取り出し、RSA 鍵を検査して PKCS#8 に変換します。
-`op read` で残りの 2 件を読み、アプリとリポジトリの ID、両ルールが無効であることを確認します。
-3 件とも準備できたら端末で `secrets` と入力します。既存の秘密があれば停止します。
-[Worker secrets][secrets] は
-`APP_KEY`、`WEBHOOK_SECRET`、`POLICY` の順で `wrangler secret put` の標準入力に渡します。
-各登録は即時反映され、一括で取り消せません。途中で失敗したら Webhook を有効にせず、
-管理画面で登録済みの名前を確認し、復旧方法を個別に判断します。
+1. `plan` と `apply` は毎回 1Password から API トークンと秘密を読みます。
+   App の RSA 鍵を PKCS#8 に変換し、Webhook secret、policy の ID と有効化状態を検査します。
+   鍵、Webhook secret、policy は子プロセスの環境経由で必須の sensitive 変数に渡します。
+   API トークンは provider 認証用です。初回の版は probe と pilot を両方無効にします。
+2. `plan` は対象と操作の要約だけを表示し、一時 plan を破棄します。事前にコード、
+   1Password の参照先と設定変更をレビューしてください。初回は 5 資源の作成です。
+   既存の Worker 本体と consumer の更新は許可し、D1 と Queue 本体の変更は拒否します。
+   4 資源とも削除と置換は禁止です。唯一の置換対象は変更のある Worker の版で、
+   新しい版を先に作ります。固定版の [旧版の削除処理][delete] は API を呼びません。
+3. `apply` は plan を再作成し、差分がなければ何もしません。変更時は対象と操作を確認し、
+   端末で `apply` と入力します。[保存済み plan][apply] の一致を再確認して適用します。
+   新しい版はこの時点で公開されます。別の deploy コマンドはありません。
+   Webhook は無効のまま、版、公開 URL、binding、consumer を管理画面で確認します。
+4. `migrate` は state の D1 ID と対象アカウントから一時設定を作ります。
+   SQL をレビューし、端末で `migrate` と入力すると、Wrangler がリモート DB に
+   [未適用の SQL][d1] だけを適用します。適用済みの変更は新しいファイルで行います。
+   D1 のテーブルと Webhook URL を照合してから手順 5 に進みます。
 
-[secrets]: https://developers.cloudflare.com/workers/configuration/secrets/
+再配備でも変更前に Webhook を止め、処理中の要求を確認します。版の公開と SQL 適用は
+一括で取り消せません。失敗時は停止したまま配備履歴と state、DB の状況を確認します。
+provider は秘密の実値を再取得できず、[state の値を利用][read] します。
+手動変更後の no-op は、現在の配信版や秘密が正しいことの証明にはなりません。
 
-## 4. 検証用ルールだけを接続する
+## 5. 検証用ルールだけを接続する
 
 1. App の Webhook を有効にし、購読を Deployment protection rule に限定します。
    ping は判定対象外です。
@@ -181,8 +221,8 @@ mise run protection:secrets
    確認対象は `/repos/yororaji/templates/environments/deployment-protection-probe` と
    配下の `deployment-branch-policies`、`deployment_protection_rules` です。
 3. 検証の実行許可を得て、まず無効時の拒否を確認します。次に version を更新し、
-   probe.enabled のみ true にして別途審査した手順で POLICY を再登録します。
-   初期設定タスクは使用できません。許可された実行者が main で新規に起動し、
+   probe.enabled のみ true にして手順 4 の再配備と Webhook の再開を行います。
+   許可された実行者が main で新規に起動し、
    同じ run ID と attempt 1 について次を個別に記録します。
    まず App の承認表示と D1 の done・approved を照合し、手動承認待ちで止まることを確認します。
    その後 reviewer が手動承認した履歴を確認し、最後に probe のログで
@@ -208,15 +248,9 @@ mise run protection:secrets
 
 - 担当者は実行中に [GitHub のステータス報告](https://docs.github.com/en/actions/how-tos/deploy/configure-and-manage-deployments/create-custom-protection-rules)
   と App の Recent Deliveries、Queue の失敗数、D1 を確認します。外部通知先はありません。
-  監査用の読み取り権限で `protection/` から
-  次のクエリを実行し、 run、deployment、delivery、SHA、版、理由、試行回数、時刻（Unix ミリ秒）を照合します。
+  D1 の管理画面で読み取り権限を使い、`checks` の run、deployment、delivery、SHA、
+  版、理由、試行回数、時刻（Unix ミリ秒）を照合します。
   受信と検査の間に POLICY の内容が変われば、版が同じでもダイジェストの不一致で拒否します。
-
-  ```bash
-  wrangler d1 execute DB --remote --command \
-    "SELECT * FROM checks ORDER BY received DESC LIMIT 20"
-  ```
-
   本文、JWT、鍵は記録しません。保管期間を管理者が決め、期限を過ぎて確定した行だけを対象に整理します。
 
 - 署名や識別情報が不正な要求には応答だけを返します。受け付け期限は deployment 作成から 10 分です。
@@ -238,3 +272,19 @@ mise run protection:secrets
   対象ルールを外し、Webhook と installation を停止します。監査を保全し、資源削除は別途判断します。
   定期交換は停止中に新鍵を登録して旧鍵を失効し、Webhook secret も両側で更新します。
   検証からやり直してから再開します。
+
+[iac]: https://developers.cloudflare.com/workers/platform/infrastructure-as-code/
+[sensitive]: https://developer.hashicorp.com/terraform/language/manage-sensitive-data
+[routing]: https://developers.cloudflare.com/workers/configuration/routing/workers-dev/
+[provider]: https://github.com/cloudflare/terraform-provider-cloudflare/blob/v5.30.0/internal/provider.go
+[script]: https://github.com/cloudflare/terraform-provider-cloudflare/blob/v5.30.0/docs/resources/workers_script_subdomain.md#import
+[worker]: https://github.com/cloudflare/terraform-provider-cloudflare/blob/v5.30.0/docs/resources/worker.md#nestedatt--subdomain
+[get]: https://developers.cloudflare.com/api/workers/subdomains/methods/get/
+[put]: https://developers.cloudflare.com/api/workers/subdomains/methods/update/
+[permissions]: https://developers.cloudflare.com/fundamentals/api/reference/permissions/
+[d1]: https://developers.cloudflare.com/workers/wrangler/commands/d1/#d1-migrations-apply
+[version]: https://github.com/cloudflare/terraform-provider-cloudflare/blob/v5.30.0/docs/resources/worker_version.md
+[consumer]: https://github.com/cloudflare/terraform-provider-cloudflare/blob/v5.30.0/docs/resources/queue_consumer.md
+[delete]: https://github.com/cloudflare/terraform-provider-cloudflare/blob/v5.30.0/internal/services/worker_version/resource.go#L421-L423
+[read]: https://github.com/cloudflare/terraform-provider-cloudflare/blob/v5.30.0/internal/services/worker_version/resource.go#L398-L405
+[apply]: https://developer.hashicorp.com/terraform/cli/commands/apply
