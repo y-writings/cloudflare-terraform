@@ -8,3 +8,43 @@ node = "24.22.3"
 
 [tasks."protection:test"]
 run = "node --test protection/*.test.mjs"
+
+[tasks.tfinit]
+description = "Initialize a fresh local Protection root with the locked provider"
+run = "python3 scripts/protection.py init"
+
+[tasks.tfcheck]
+description = "Check Terraform formatting, validation and mock bindings after tfinit"
+run = "python3 scripts/protection.py check"
+
+[tasks."protection:plan"]
+description = "Check the three resources without writing state"
+run = "python3 scripts/protection.py plan"
+
+[tasks."protection:apply"]
+description = "Check a fresh plan and confirm it at the terminal"
+raw = true
+run = "python3 scripts/protection.py apply"
+
+[tasks."protection:output"]
+description = "Generate wrangler.json from verified local state"
+run = "python3 scripts/protection.py output"
+
+[tasks."protection:migrate"]
+description = "Apply the remote D1 migrations"
+raw = true
+run = "python3 scripts/protection.py migrate"
+
+[tasks."protection:deploy"]
+description = "Deploy the Protection Worker"
+raw = true
+run = "python3 scripts/protection.py deploy"
+
+[tasks."protection:secrets"]
+description = "Install the App key, webhook secret and disabled policy in order"
+raw = true
+run = "python3 scripts/protection.py secrets"
+
+[tasks.check]
+depends = ["tfcheck", "protection:test"]
+run = "python3 -B -m unittest discover -s tests"
