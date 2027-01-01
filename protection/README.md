@@ -186,6 +186,8 @@ mise run protection:migrate
    API トークンは provider 認証用です。初回の版は probe と pilot を両方無効にします。
 2. `plan` は対象と操作の要約だけを表示し、一時 plan を破棄します。事前にコード、
    1Password の参照先と設定変更をレビューしてください。初回は 5 資源の作成です。
+   既存環境では認証情報を読む前に、local state の版と consumer がそれぞれ対象の Worker と Queue に属するか確認します。
+   refresh 後に既存資源が消えている場合や ID が変わった場合は、再作成せずに停止します。
    既存の Worker 本体と consumer の更新は許可し、D1 と Queue 本体の変更は拒否します。
    4 資源とも削除と置換は禁止です。唯一の置換対象は変更のある Worker の版で、
    新しい版を先に作ります。固定版の [旧版の削除処理][delete] は API を呼びません。

@@ -81,22 +81,23 @@ elif tool == "terraform":
             if len(args) == 2:
                 if not managed:
                     continue
+                if scenario == "wrong queue" and values["id"] == "consumer":
+                    values["queue_id"] = "other"
+                if scenario == "wrong worker" and values["id"] == "version":
+                    values["worker_id"] = "other"
                 row["values"] = values
             else:
                 actions = ["no-op"] if managed else ["create"]
                 row["change"] = {"before": values.copy() if managed else None,
                                  "after": values, "actions": actions}
-                if scenario == "replace " + values["id"]:
-                    row["change"]["actions"] = ["create", "delete"]
+                if (scenario == "update queue" and values["id"] == "queue") or (
+                        scenario == "update db" and values["id"] == uuid):
+                    row["change"]["actions"] = ["update"]
                 if scenario == "redeploy" and values["id"] == "version":
                     row["change"]["actions"] = ["create", "delete"]
                     values["id"] = "new-version"
                 if scenario == "update" and values["id"] in ("worker", "consumer"):
                     row["change"]["actions"] = ["update"]
-                if scenario == "wrong queue" and values["id"] == "consumer":
-                    values["queue_id"] = "other"
-                if scenario == "wrong worker" and values["id"] == "version":
-                    values["worker_id"] = "other"
             items.append(row)
         if len(args) == 2:
             print(json.dumps({"values": {"root_module": {"resources": items}}}))
@@ -110,14 +111,18 @@ elif tool == "terraform":
                 row["change"]["importing"] = {"id": "other"}
             if scenario == "delete":
                 row["change"]["actions"] = ["delete"]
+                row["change"]["after"] = None
             if scenario == "delete first":
                 items[3]["change"]["actions"] = ["delete", "create"]
+            if scenario == "renamed":
+                items[0]["change"]["before"]["name"] = "other"
+                items[0]["change"]["actions"] = ["update"]
             if scenario == "changed id":
                 row["change"]["before"]["id"] = "other"
             if scenario == "drift":
                 items[1]["change"]["before"] = None
                 items[1]["change"]["actions"] = ["create"]
-            print(json.dumps({"complete": True, "errored": False, "resource_changes": items,
+            print(json.dumps({"complete": scenario != "incomplete", "resource_changes": items,
                               "output_changes": {"wrangler": {"actions": ["delete"]}} if legacy else {}}))
     elif args[0] == "apply":
         assert args[1] == "-input=false" and Path(args[2]).read_text() == "sensitive plan"

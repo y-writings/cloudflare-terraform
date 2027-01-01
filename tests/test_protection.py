@@ -120,15 +120,19 @@ protection_installation = "2"
 
     def test_protect_existing_resources(self):
         self.state.touch()
-        for scenario in ("delete", "delete first", "replace worker", "replace queue",
-                         "replace consumer", "replace 12345678-1234-1234-1234-123456789abc",
-                         "wrong queue", "wrong worker", "changed id", "drift", "existing consumer"):
+        for scenario in ("wrong queue", "wrong worker", "partial", "account"):
+            with self.subTest(scenario=scenario):
+                calls = self.task("apply", scenario, answer="apply", ok=False)
+                self.assertNotIn("op ", calls)
+                self.assertNotIn("terraform plan", calls)
+        for scenario in ("delete", "delete first", "update queue", "update db",
+                         "renamed", "changed id", "drift", "existing consumer", "incomplete"):
             with self.subTest(scenario=scenario):
                 calls = self.task("apply", scenario, answer="apply", ok=False)
                 self.assertNotIn("terraform apply", calls)
 
     def test_stop_before_apply(self):
-        for scenario in ("move", "import", "partial", "account", "tamper", "empty",
+        for scenario in ("move", "import", "tamper", "empty",
                          "failed read", "conversion", "wrong repo", "enabled", "pilot",
                          "provider failure"):
             with self.subTest(scenario=scenario):

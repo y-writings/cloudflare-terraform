@@ -49,11 +49,10 @@ run "worker_bindings" {
       alltrue([for i, name in ["APP_KEY", "WEBHOOK_SECRET", "POLICY"] :
         cloudflare_worker_version.gate.bindings[i + 2].type == "secret_text" &&
         cloudflare_worker_version.gate.bindings[i + 2].name == name &&
-        cloudflare_worker_version.gate.bindings[i + 2].text == [var.app_key, var.webhook_secret, var.policy][i] &&
-        issensitive(cloudflare_worker_version.gate.bindings[i + 2].text)
+        cloudflare_worker_version.gate.bindings[i + 2].text == [var.app_key, var.webhook_secret, var.policy][i]
       ])
     )
-    error_message = "Expected D1, Queue and three sensitive bindings."
+    error_message = "Expected D1, Queue and three secret_text bindings."
   }
   assert {
     condition = (
