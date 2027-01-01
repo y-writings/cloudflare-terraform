@@ -1,18 +1,37 @@
+// @ts-check
+
+/** @import { Branch, Check, Env, GitHub, HeaderPattern, Jobs, Policy, Repository, Run, ScriptFile, Webhook } from "./types.js" */
+
 import { verified, client } from "./github.mjs";
 
 const probe = "deployment-protection-probe";
 const pilot = "templates-sync-pilot";
+/** @param {unknown} value */
 const sha = (value) =>
   typeof value === "string" && /^[a-f0-9]{40}$/.test(value);
+/** @param {number} value */
 const id = (value) => Number.isSafeInteger(value) && value > 0;
+/** @param {unknown} ref */
 const main = (ref) => ref === "main" || ref === "refs/heads/main";
+/**
+ * @param {Repository | null} object
+ * @param {Policy} p
+ */
 const repo = (object, p) =>
   object?.id === p.repository && object.owner?.id === 96107941;
+/**
+ * @param {Env} env
+ * @param {string} query
+ * @param {...(number | string)} args
+ */
 const sql = (env, query, ...args) => env.DB.prepare(query).bind(...args);
+/** @param {number} status */
 const response = (status) => new Response(null, { status });
 const ttl = 10 * 60 * 1000;
 
+/** @param {Env} env */
 async function config(env) {
+  /** @type {Policy} */
   const p = JSON.parse(env.POLICY);
   if (
     p.repository !== 1201016915 || // templates
@@ -29,13 +48,21 @@ async function config(env) {
   return { ...p, digest: btoa(String.fromCharCode(...new Uint8Array(digest))) };
 }
 
+/**
+ * @param {Request} req
+ * @param {Env} env
+ */
 async function receive(req, env) {
   if (req.method !== "POST" || new URL(req.url).pathname !== "/github")
     return response(404);
   const delivery = req.headers.get("x-github-delivery");
   if (
     req.headers.get("x-github-event") !== "deployment_protection_rule" ||
-    !/^[a-f0-9]{8}-(?:[a-f0-9]{4}-){3}[a-f0-9]{12}$/i.test(delivery)
+    !(
+      /** @type {HeaderPattern} */ (
+        /^[a-f0-9]{8}-(?:[a-f0-9]{4}-){3}[a-f0-9]{12}$/i
+      ).test(delivery)
+    )
   )
     return response(400);
   const length = Number(req.headers.get("content-length"));
@@ -52,6 +79,7 @@ async function receive(req, env) {
   )
     return response(401);
   const p = await config(env);
+  /** @type {Webhook} */
   const e = JSON.parse(new TextDecoder("utf-8", { fatal: true }).decode(bytes));
   const d = e.deployment;
   const name = e.environment;
@@ -127,6 +155,11 @@ async function receive(req, env) {
   return response(202);
 }
 
+/**
+ * @param {GitHub} api
+ * @param {Policy & {digest: string}} p
+ * @param {Check} j
+ */
 async function assess(api, p, j) {
   const rule = j.environment === probe ? p.probe : p.pilot;
   const path =
@@ -134,7 +167,7 @@ async function assess(api, p, j) {
     j.environment +
     (j.environment === probe ? ".yml" : ".yaml");
   const base = "/actions/runs/" + j.run;
-  const run = await api.get(base);
+  const run = /** @type {Run} */ (await api.get(base));
   if (run.id !== j.run || !repo(run.repository, p)) throw Error("run identity");
   if (
     j.invalid ||
@@ -173,7 +206,9 @@ async function assess(api, p, j) {
   if (j.environment === pilot) {
     if (rule.target !== "y-writings/pr-title-action" || !sha(rule.source))
       return "pilot";
-    const file = await api.get("/contents/scripts/sync_pilot.py?ref=" + j.sha);
+    const file = /** @type {ScriptFile} */ (
+      await api.get("/contents/scripts/sync_pilot.py?ref=" + j.sha)
+    );
     if (file.type !== "file" || file.encoding !== "base64") return "script";
     const lines = atob(file.content).split("\n");
     if (
@@ -182,7 +217,9 @@ async function assess(api, p, j) {
     )
       return "script";
   }
-  const jobs = await api.get(base + "/attempts/1/jobs?per_page=100");
+  const jobs = /** @type {Jobs} */ (
+    await api.get(base + "/attempts/1/jobs?per_page=100")
+  );
   const matches = jobs.jobs.filter((x) => x.name === "preflight");
   const job = matches[0];
   if (
@@ -199,14 +236,14 @@ async function assess(api, p, j) {
     j,
     "事前検査が成功しました。main と実行状態を再確認しています。",
   );
-  const branch = await api.get("/branches/main");
+  const branch = /** @type {Branch} */ (await api.get("/branches/main"));
   if (
     branch.name !== "main" ||
     branch.protected !== true ||
     branch.commit?.sha !== j.sha
   )
     return "branch";
-  const latest = await api.get(base);
+  const latest = /** @type {Run} */ (await api.get(base));
   if (
     latest.id !== j.run ||
     !repo(latest.repository, p) ||
@@ -219,9 +256,14 @@ async function assess(api, p, j) {
   return null;
 }
 
+/**
+ * @param {Env} env
+ * @param {string} key
+ */
 async function processCheck(env, key) {
   const p = await config(env);
   const now = Date.now();
+  /** @type {Check | null} */
   const j = await sql(
     env,
     `UPDATE checks SET state='checking',lease=?,tries=tries+1,updated=?
@@ -232,6 +274,7 @@ async function processCheck(env, key) {
     now,
   ).first();
   if (!j) {
+    /** @type {{state: string} | null} */
     const row = await sql(
       env,
       "SELECT state FROM checks WHERE key=?",
@@ -290,7 +333,7 @@ async function processCheck(env, key) {
   }
 }
 
-export default {
+export default /** @satisfies {ExportedHandler<Env, string>} */ ({
   async fetch(req, env) {
     try {
       return await receive(req, env);
@@ -309,4 +352,4 @@ export default {
       }
     }
   },
-};
+});

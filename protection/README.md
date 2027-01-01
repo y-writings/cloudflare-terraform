@@ -2,9 +2,14 @@
 
 このディレクトリの Worker は GitHub の custom deployment protection rule 専用です。
 初期状態では検証・本番とも承認できません。以下の実サービス操作は管理者が別途承認した後に限ります。
-PR の CI は Node.js 組み込みの Web Crypto と SQLite、合成イベントと模擬 API で完結します。
+CI の Worker テストには Node.js 組み込みの Web Crypto と SQLite、合成イベントと模擬 API を使います。
 Terraform はロックした provider で構文を検証し、mock_provider による plan で接続を確認します。
-ローカルではリポジトリ直下で `mise install` 後に `mise run protection:test` を実行します。
+リポジトリ直下で `mise install` 後、初回と lockfile 更新時に
+`npm --prefix protection ci --ignore-scripts` で開発用の依存を入れます。
+`mise run protection:typecheck` は `src/` の JSDoc と Workers の型を使い、
+`tsc --noEmit` で配布ファイルを生成せずに検査します。
+外部 JSON の型は想定する形式を表します。型注釈による実行時の検証はありません。
+`mise run protection:test` は Node.js で合成テストを実行します。
 
 ## 1. 導入前に確認する
 
@@ -35,6 +40,7 @@ Terraform はロックした provider で構文を検証し、mock_provider に�
 ### Terraform で配備し、Wrangler で SQL を適用する
 
 [worker.mjs](src/worker.mjs) と [github.mjs](src/github.mjs) はビルド不要の ES modules です。
+Terraform はこの 2 ファイルをそのまま読み込むため、JSDoc だけの変更でも適用時に新しい版が公開されます。
 Durable Objects はなく、公開は管理者が必要なときだけ行います。
 [infra/main.tf](infra/main.tf) でコード、接続先、秘密、公開を一緒に変更します。
 [Terraform と Wrangler][iac] が同じ属性を更新して差分を戻し合うことを避けます。
@@ -119,12 +125,13 @@ App 関連の欄は手順 3 で埋めます。設定に秘密の値を貼り付�
 mise run tfinit
 # 既存の場合は初期化済みの管理端末でここから実行
 mise run tfcheck
+npm --prefix protection ci --ignore-scripts
 mise run check
 ```
 
 `tfinit` は backend を無効にして lock を読み取り専用で使います。state やバックアップがあれば停止します。
 `tfcheck` は毎回 fmt、validate と mock provider のテストを実行します。
-`check` はこれに Worker、タスク、コメント認可の合成テストを加えます。
+`check` ではさらに Worker の型検査を行い、Worker、タスク、コメント認可の合成テストを実行します。
 
 ## 3. 非公開の承認専用 App と 1Password を準備する
 

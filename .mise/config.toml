@@ -6,6 +6,9 @@ terraform = "1.15.7"
 node = "24.22.3"
 "npm:wrangler" = "4.177.0"
 
+[tasks."protection:typecheck"]
+run = "npm --prefix protection run typecheck"
+
 [tasks."protection:test"]
 run = "node --test protection/test/*.test.mjs"
 
@@ -32,5 +35,5 @@ raw = true
 run = "python3 scripts/protection.py migrate"
 
 [tasks.check]
-depends = ["tfcheck", "protection:test"]
+depends = ["tfcheck", "protection:typecheck", "protection:test"]
 run = "python3 -B -m unittest discover -s tests"

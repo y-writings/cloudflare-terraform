@@ -1,14 +1,29 @@
+// @ts-check
+
+/** @import { GitHub, HeaderPattern, Policy } from "./types.js" */
+
 const encoder = new TextEncoder();
 const rsa = { name: "RSASSA-PKCS1-v1_5", hash: "SHA-256" };
+/** @param {ArrayBuffer | Uint8Array} bytes */
 const base64 = (bytes) =>
   btoa(String.fromCharCode(...new Uint8Array(bytes)))
     .replaceAll("+", "-")
     .replaceAll("/", "_")
     .replace(/=+$/, "");
+/** @param {unknown} value */
 const encode = (value) => base64(encoder.encode(JSON.stringify(value)));
 
+/**
+ * @param {ArrayBuffer} raw
+ * @param {string | null} signature
+ * @param {string} secret
+ */
 export async function verified(raw, signature, secret) {
-  if (!secret || secret.length < 32 || !/^sha256=[a-f0-9]{64}$/.test(signature))
+  if (
+    !secret ||
+    secret.length < 32 ||
+    !(/** @type {HeaderPattern} */ (/^sha256=[a-f0-9]{64}$/).test(signature))
+  )
     return false;
   const key = await crypto.subtle.importKey(
     "raw",
@@ -17,12 +32,21 @@ export async function verified(raw, signature, secret) {
     false,
     ["verify"],
   );
-  const mac = Uint8Array.from(signature.slice(7).match(/../g), (hex) =>
-    parseInt(hex, 16),
+  const mac = Uint8Array.from(
+    /** @type {RegExpMatchArray} */ (signature.slice(7).match(/../g)),
+    (hex) => parseInt(hex, 16),
   );
   return crypto.subtle.verify("HMAC", key, mac, raw);
 }
 
+/**
+ * @param {string} token
+ * @param {string} path
+ * @param {object} [body]
+ * @param {number} [expected]
+ * @param {string} [method]
+ * @returns {Promise<unknown>}
+ */
 async function request(token, path, body, expected = 200, method) {
   const response = await fetch("https://api.github.com" + path, {
     redirect: "error",
@@ -41,6 +65,11 @@ async function request(token, path, body, expected = 200, method) {
   if (expected !== 204) return response.json();
 }
 
+/**
+ * @param {Policy} policy
+ * @param {string} pem
+ * @returns {Promise<GitHub>}
+ */
 export async function client(policy, pem) {
   const der = Uint8Array.from(
     atob(pem.replace(/-----(BEGIN|END) PRIVATE KEY-----|\s/g, "")),
@@ -56,21 +85,26 @@ export async function client(policy, pem) {
     data +
     "." +
     base64(await crypto.subtle.sign(rsa, key, encoder.encode(data)));
-  if ((await request(jwt, "/app")).id !== policy.app) throw Error("App");
+  if (
+    /** @type {{id: number}} */ (await request(jwt, "/app")).id !== policy.app
+  )
+    throw Error("App");
   const permissions = {
     actions: "read",
     contents: "read",
     deployments: "write",
     metadata: "read",
   };
-  const { token } = await request(
-    jwt,
-    "/app/installations/" + policy.installation + "/access_tokens",
-    {
-      repository_ids: [policy.repository],
-      permissions,
-    },
-    201,
+  const { token } = /** @type {{token?: unknown}} */ (
+    await request(
+      jwt,
+      "/app/installations/" + policy.installation + "/access_tokens",
+      {
+        repository_ids: [policy.repository],
+        permissions,
+      },
+      201,
+    )
   );
   if (!token || typeof token !== "string") throw Error("token");
   return {

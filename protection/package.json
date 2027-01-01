@@ -1,0 +1,11 @@
+{
+  "name": "protection",
+  "private": true,
+  "scripts": {
+    "typecheck": "tsc --noEmit"
+  },
+  "devDependencies": {
+    "@cloudflare/workers-types": "5.20261229.1",
+    "typescript": "6.0.3"
+  }
+}
