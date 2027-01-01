@@ -32,10 +32,39 @@ Terraform はロックした provider で構文を検証し、mock_provider に�
 
 ## 2. 空の Worker、D1、Queue を管理端末で作る
 
-[Cloudflare の IaC ガイド](https://developers.cloudflare.com/workers/platform/infrastructure-as-code/)
-に沿って Terraform は Worker 本体と D1、Queue を所有します。
-Wrangler がコード、バージョン、公開設定、binding、consumer、秘密、DB 内のスキーマを管理します。
-Terraform で Worker のバージョンや秘密を管理しません。
+### 管理範囲と変更元
+
+[Cloudflare の IaC ガイド][iac] に沿い、同じ属性を両方のツールで更新して
+次回の plan に差分が出たり、公開設定を巻き戻したりしないように担当を分けます。
+
+- Terraform は [infra/main.tf](infra/main.tf) で Worker 本体、監査用 D1、検査用 Queue の
+  3 資源を管理します。Worker の公開設定などは `ignore_changes` に含めています。
+- Wrangler は [Worker コード](worker.mjs) と一緒に、DB・Queue の binding、Queue consumer、
+  Worker ごとの公開設定を反映します。接続先と実行する版を合わせるためです。
+  接続設定の正本は `main.tf` の `output "wrangler"` です。生成した JSON は手で編集しません。
+- D1 内のテーブルはアプリの状態です。[SQL](migrations/) を追加し、Wrangler で順に適用します。
+  秘密の値は Terraform に渡すと [state や plan に残り得る][sensitive] ため、
+  1Password から Wrangler に渡します。
+- GitHub App、Webhook と Environment の保護は手順 3・4 で管理者が確認します。
+  この構成は workers.dev を使うため、独自ドメインや DNS レコード、Zone のルートは使いません。
+
+### アカウント共通の workers.dev 名
+
+[共通名][routing] は管理者がダッシュボードで確認し、既存の名前を維持します。
+変更すると同じアカウントで workers.dev を使う他の Worker の URL にも影響します。
+変更前に利用先を棚卸しし、Webhook の宛先も確認してください。
+
+固定版 5.30.0 の [provider 登録一覧][provider] には、共通名の resource も data source もなく、
+既存名を import できません。[script 用の import ID][script] は
+`<account_id>/<script_name>` です。この資源と [Worker の subdomain 属性][worker] は
+個別の公開設定を扱います。ここでは Wrangler の `workers_dev` と `preview_urls` で管理します。
+
+共通名の API は [GET][get] に Workers Scripts Read または Write など、
+[PUT][put] に Workers Scripts Write または Workers Admin が必要です。
+手順 1 の [Workers Scripts Edit][permissions] は対象アカウントで両方を満たす書き込み権限です。
+実際のトークンの範囲は管理者が確認してください。この手順で共通名を作成・改名しません。
+将来 provider が対応したら、共通名は Git 管理外の `.mise/config.local.toml` からタスク経由で渡します。
+3 資源とは分けて既存名を取り込み、変更なしを確認してから管理を移します。現時点では設定不要です。
 
 ### Mac と state を確認する
 
@@ -73,10 +102,12 @@ mise run check
 mise run protection:plan
 ```
 
-`tfinit` は既存の state やバックアップがあれば停止します。
-`tfcheck` は fmt、validate と mock provider のテストを実行します。
+`tfinit` は backend を無効にし、読み取り専用の lock で provider を準備します。
+state やバックアップがあれば停止します。
+`tfcheck` は毎回 fmt の検査、validate と mock provider のテストを実行し、実資源を変更しません。
 `check` はこれに Worker、タスク、コメント認可のテストを加えます。
-`plan` では表示された account ID の末尾と資源名を確認します。
+`protection:plan` は毎回新しい plan を検査し、適用せずに破棄します。
+表示された account ID の末尾と資源名を確認します。
 新規では Worker、D1、Queue の 3 件の作成だけが許可されます。
 同名資源が存在しないことを管理画面でも再確認してください。
 
@@ -99,9 +130,12 @@ D1 のサイズ・テーブル数、Queue の接続情報などは再取得時�
 state と実資源を照合してください。再実行で修復や移行はしません。
 
 `output` は local state と `terraform output -json wrangler` を照合し、
-`protection/wrangler.json` を生成します。以降は毎回、変更なしと設定の一致が必要です。
-`migrate` と入力すると DB に未適用の SQL をリモート適用します。事前に migrations をレビューしてください。
-`deploy` と入力すると Worker を公開します。処理中の CLI 出力は秘密保護のため非表示です。
+`protection/wrangler.json` を毎回再生成して上書きします。以降の 3 タスクは毎回、
+Terraform の変更なしと生成設定の一致を確認し、端末での承認を求めます。
+`migrate` は [未適用の SQL][d1] だけをリモート DB に適用します。適用済みのファイルを
+編集しても再実行されません。修正は新しいファイルにして事前にレビューします。
+`deploy` は差分の有無でスキップせず、再実行でも [新しい版を公開][versions] して
+全トラフィックを切り替えます。処理中の CLI 出力は秘密保護のため非表示です。
 管理画面で Worker、DB、Queue の接続と workers.dev URL を確認します。
 未設定の Worker は承認しません。設定、state、plan、秘密をコミットしません。
 
@@ -117,7 +151,7 @@ Webhook は当初無効にします。OAuth ログインやユーザー認可は
   "url": "https://github.com/yororaji/cloudflare-terraform",
   "public": false,
   "hook_attributes": {
-    "url": "https://templates-deployment-protection.visros.workers.dev/github",
+    "url": "https://templates-deployment-protection.<subdomain>.workers.dev/github",
     "active": false
   },
   "default_permissions": {
@@ -130,7 +164,7 @@ Webhook は当初無効にします。OAuth ログインやユーザー認可は
 }
 ```
 
-上の `visros` は URL の例です。登録時は手順 2 で確認した実際のホスト名を使います。
+登録時は `<subdomain>` を既存の共通名に置き換え、手順 2 で確認したホスト名と照合します。
 
 - Only on this account を選び、SSL 検証を有効にします。Administration、Pull requests、
   Actions write、Contents write は不要です。既存の同期用 App は流用しません。
@@ -155,10 +189,11 @@ mise run protection:secrets
 
 タスクは `op document get` で鍵を取り出し、RSA 鍵を検査して PKCS#8 に変換します。
 `op read` で残りの 2 件を読み、アプリとリポジトリの ID、両ルールが無効であることを確認します。
-3 件とも準備できたら端末で `secrets` と入力します。既存の秘密があれば停止します。
+3 件とも準備できたら端末で `secrets` と入力します。
 [Worker secrets][secrets] は
 `APP_KEY`、`WEBHOOK_SECRET`、`POLICY` の順で `wrangler secret put` の標準入力に渡します。
-各登録は即時反映され、一括で取り消せません。途中で失敗したら Webhook を有効にせず、
+各 put は個別に新しい版を即時公開します。`secrets` は初回専用で、再実行しても
+既存の秘密が 1 件でもあれば登録前に停止します。失敗時は Webhook を有効にせず、
 管理画面で登録済みの名前を確認し、復旧方法を個別に判断します。
 
 [secrets]: https://developers.cloudflare.com/workers/configuration/secrets/
@@ -238,3 +273,15 @@ mise run protection:secrets
   対象ルールを外し、Webhook と installation を停止します。監査を保全し、資源削除は別途判断します。
   定期交換は停止中に新鍵を登録して旧鍵を失効し、Webhook secret も両側で更新します。
   検証からやり直してから再開します。
+
+[iac]: https://developers.cloudflare.com/workers/platform/infrastructure-as-code/
+[sensitive]: https://developer.hashicorp.com/terraform/language/manage-sensitive-data
+[routing]: https://developers.cloudflare.com/workers/configuration/routing/workers-dev/
+[provider]: https://github.com/cloudflare/terraform-provider-cloudflare/blob/v5.30.0/internal/provider.go
+[script]: https://github.com/cloudflare/terraform-provider-cloudflare/blob/v5.30.0/docs/resources/workers_script_subdomain.md#import
+[worker]: https://github.com/cloudflare/terraform-provider-cloudflare/blob/v5.30.0/docs/resources/worker.md#nestedatt--subdomain
+[get]: https://developers.cloudflare.com/api/workers/subdomains/methods/get/
+[put]: https://developers.cloudflare.com/api/workers/subdomains/methods/update/
+[permissions]: https://developers.cloudflare.com/fundamentals/api/reference/permissions/
+[d1]: https://developers.cloudflare.com/workers/wrangler/commands/d1/#d1-migrations-apply
+[versions]: https://developers.cloudflare.com/workers/versions-and-deployments/
