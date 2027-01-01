@@ -37,7 +37,6 @@ class SetupTests(unittest.TestCase):
 _.path = ["./bin"]
 [vars]
 protection_account = "{'ab' * 16}"
-protection_account_ref = "op://test/item/id"
 protection_token = "op://test/item/token"
 protection_vault = "test"
 protection_document = "key"
@@ -87,7 +86,10 @@ protection_installation = "2"
     def test_flow(self):
         self.assertIn("-lockfile=readonly", self.task("tfinit"))
         self.assertIn("terraform validate", self.task("tfcheck"))
-        self.assertNotIn("terraform apply", self.task("plan"))
+        calls = self.task("plan")
+        self.assertNotIn("terraform apply", calls)
+        self.assertEqual([line for line in calls.splitlines() if line.startswith("op ")],
+                         ["op read --no-newline op://test/item/token"])
         self.assertNotIn("terraform apply", self.task("apply", ok=False))
         self.assertNotIn("terraform apply", self.task("apply", answer="no", ok=False))
         self.assertIn("terraform apply", self.task("apply", answer="apply"))
@@ -103,7 +105,7 @@ protection_installation = "2"
 
     def test_stop_before_apply(self):
         for scenario in ("update", "delete", "replace", "move", "drift", "import",
-                         "partial", "account", "tamper", "empty", "wrong ref"):
+                         "partial", "account", "tamper", "empty"):
             with self.subTest(scenario=scenario):
                 calls = self.task("apply", scenario, answer="apply", ok=False)
                 self.assertNotIn("terraform apply", calls)

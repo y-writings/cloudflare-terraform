@@ -1,6 +1,5 @@
 [vars]
 protection_account = "<cloudflare-account-id>"
-protection_account_ref = "op://<vault>/<item>/<account-field>"
 protection_token = "op://<vault>/<item>/<token-field>"
 protection_vault = "<vault>"
 protection_document = "<pem-document>"
