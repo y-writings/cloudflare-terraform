@@ -48,7 +48,7 @@ class CommentTests(unittest.TestCase):
             "github.event.issue.pull_request && github.event.issue.state == 'open' && "
             f"github.event.comment.body == '{command}' && {identity}",
         )
-        self.assertNotIn("y-writings", job["if"])
+        self.assertNotIn("yororaji", job["if"])
         guard, *actions = job["steps"]
         self.assertEqual(set(guard) - {"id"}, {"name", "run"})
         if relay:
@@ -85,10 +85,10 @@ class CommentTests(unittest.TestCase):
                 return result.returncode == 0
 
         self.assertTrue(allowed())
-        self.assertTrue(allowed(login="y-writings"))
+        self.assertTrue(allowed(login="yororaji"))
         self.assertEqual(allowed(kind="Bot", login="cursor[bot]", user_id=123), relay)
         for case in [
-            {"login": "y-writings", "user_id": 123}, {"owner": 123, "user_id": 123},
+            {"login": "yororaji", "user_id": 123}, {"owner": 123, "user_id": 123},
             {"kind": "Bot"}, {"kind": "User", "login": "cursor[bot]", "user_id": 123},
             {"action": "edited"}, {"pr": False}, {"state": "closed"},
             {"body": command.upper()}, {"body": command + " "}, {"body": "/approve"},

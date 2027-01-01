@@ -14,10 +14,12 @@ mock_provider "cloudflare" {
 }
 
 variables {
-  account_id     = "00000000000000000000000000000000"
-  app_key        = "synthetic-key"
-  webhook_secret = "synthetic-webhook"
-  policy         = "synthetic-policy"
+  account_id      = "00000000000000000000000000000000"
+  app_id          = 13
+  installation_id = 12
+  app_key         = "synthetic-key"
+  webhook_secret  = "synthetic-webhook"
+  policy          = "synthetic-policy"
 }
 
 run "worker_bindings" {
@@ -45,14 +47,19 @@ run "worker_bindings" {
       cloudflare_worker_version.gate.bindings[1].name == "CHECKS" &&
       cloudflare_worker_version.gate.bindings[1].type == "queue" &&
       cloudflare_worker_version.gate.bindings[1].queue_name == cloudflare_queue.checks.queue_name &&
-      length(cloudflare_worker_version.gate.bindings) == 5 &&
+      length(cloudflare_worker_version.gate.bindings) == 7 &&
+      alltrue([for i, name in ["APP_ID", "INSTALLATION_ID"] :
+        cloudflare_worker_version.gate.bindings[i + 5].type == "plain_text" &&
+        cloudflare_worker_version.gate.bindings[i + 5].name == name &&
+        cloudflare_worker_version.gate.bindings[i + 5].text == ["13", "12"][i]
+      ]) &&
       alltrue([for i, name in ["APP_KEY", "WEBHOOK_SECRET", "POLICY"] :
         cloudflare_worker_version.gate.bindings[i + 2].type == "secret_text" &&
         cloudflare_worker_version.gate.bindings[i + 2].name == name &&
         cloudflare_worker_version.gate.bindings[i + 2].text == [var.app_key, var.webhook_secret, var.policy][i]
       ])
     )
-    error_message = "Expected D1, Queue and three secret_text bindings."
+    error_message = "Expected D1, Queue, three secrets and two plain text GitHub IDs."
   }
   assert {
     condition = (
@@ -75,4 +82,13 @@ run "empty_secret" {
     policy         = ""
   }
   expect_failures = [var.app_key, var.webhook_secret, var.policy]
+}
+
+run "invalid_github_ids" {
+  command = plan
+  variables {
+    app_id          = 9007199254740992
+    installation_id = 1.5
+  }
+  expect_failures = [var.app_id, var.installation_id]
 }

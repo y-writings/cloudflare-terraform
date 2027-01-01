@@ -1,6 +1,8 @@
 export interface Env {
   DB: D1Database;
   CHECKS: Queue<string>;
+  APP_ID: string;
+  INSTALLATION_ID: string;
   APP_KEY: string;
   WEBHOOK_SECRET: string;
   POLICY: string;
@@ -21,8 +23,6 @@ interface Rule {
 }
 
 export interface Policy {
-  app: number;
-  installation: number;
   repository: number;
   version: string;
   probe?: Rule;

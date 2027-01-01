@@ -45,6 +45,26 @@ resource "cloudflare_queue" "checks" {
   }
 }
 
+variable "app_id" {
+  type     = number
+  nullable = false
+
+  validation {
+    condition     = var.app_id > 0 && var.app_id <= 9007199254740991 && floor(var.app_id) == var.app_id
+    error_message = "Expected a positive safe integer for app_id."
+  }
+}
+
+variable "installation_id" {
+  type     = number
+  nullable = false
+
+  validation {
+    condition     = var.installation_id > 0 && var.installation_id <= 9007199254740991 && floor(var.installation_id) == var.installation_id
+    error_message = "Expected a positive safe integer for installation_id."
+  }
+}
+
 variable "app_key" {
   type      = string
   sensitive = true
@@ -95,6 +115,8 @@ resource "cloudflare_worker_version" "gate" {
     { name = "APP_KEY", type = "secret_text", text = var.app_key },
     { name = "WEBHOOK_SECRET", type = "secret_text", text = var.webhook_secret },
     { name = "POLICY", type = "secret_text", text = var.policy },
+    { name = "APP_ID", type = "plain_text", text = tostring(var.app_id) },
+    { name = "INSTALLATION_ID", type = "plain_text", text = tostring(var.installation_id) },
   ]
   lifecycle {
     create_before_destroy = true

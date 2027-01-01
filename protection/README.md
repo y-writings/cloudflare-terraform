@@ -47,7 +47,7 @@ Durable Objects はなく、公開は管理者が必要なときだけ行いま�
 
 - Terraform は Worker 本体、監査用 D1、検査用 Queue と、次の 2 資源を管理します。
   [Worker の版][version] に両ファイル、互換日、DB と CHECKS の binding、
-  3 件の `secret_text` を含め、`deploy = true` で新しい版に全トラフィックを切り替えます。
+  接続先 ID の `plain_text` 2 件と `secret_text` 3 件を含め、`deploy = true` で新しい版に全トラフィックを切り替えます。
   [Queue consumer][consumer] は公開後に接続し、最大 1 件、待ち時間 1 秒、再試行 4 回にします。
 - Wrangler の担当はアプリの状態を変える [D1 の SQL](migrations/) だけです。
   旧 `protection:output`、`protection:deploy`、`protection:secrets` は廃止しました。
@@ -181,8 +181,31 @@ Webhook は当初無効にします。OAuth ログインやユーザー認可は
   スクリプトをまとめて固定します。main 更新時は再審査し、自動追従させません。
   最初は両方の enabled を false にします。未使用の pilot の値はプレースホルダーのままで構いません。
 
-ローカル設定に App ID、installation ID、秘密鍵の保管庫と Document 名、
-Webhook secret と policy のフィールド参照を記入します。App の Webhook は無効のままにします。
+App ID と installation ID は `.mise/config.local.toml` の `protection_app` と
+`protection_installation` にだけ記入します。どちらも先頭に 0 のない正の十進整数を
+引用符で囲み、GitHub の表示と照合します。Terraform はこの 2 件を非秘密の
+`APP_ID` と `INSTALLATION_ID` として Worker に渡します。
+ローカル設定には秘密鍵の保管庫と Document 名、Webhook secret と policy の
+フィールド参照も記入します。App の Webhook は無効のままにします。
+
+### 旧 policy で配備済みの場合
+
+1. 新規実行と Webhook を止めます。旧版で Queue の処理と再試行が終わり、
+   GitHub に保留中の要求がなく、D1 に未解決の queued、checking、sending がないことを確認します。
+   結果不明のものは[監査手順](#監査復旧撤回)で照合し、未確定なら移行を中断します。
+2. 旧版と対応する policy を復旧用に安全に保管します。ローカルの 2 件の ID を確認し、
+   1Password の policy から `app` と `installation` を削除します。
+   旧項目が残っていてもタスクはその 2 件を Terraform に渡さず、ローカル設定の ID を使います。
+   `pilot.target` を例に合わせ、両方の enabled を false にして新しい version を付けます。
+3. 手順 4 で Worker の新しい版と 2 件の binding を一緒に公開します。
+   今回の切り替えに D1 のスキーマ変更はありません。公開版と binding の確認後、
+   手順 5 で無効時の拒否から検証します。旧版に戻す場合も新規実行と Webhook を止め、
+   旧版に対応する policy と組み合わせます。
+
+旧版は POLICY だけをハッシュ化していました。新版では正規化した両 ID も含めるため、
+同じ version でも旧版で受け付けた要求は承認されません。旧配送を再利用しないでください。
+移行後は承認ルールを変更するときに version を更新します。接続 ID だけの変更でも
+ダイジェストは変わるので、事前に同じ手順で処理待ちがないことを確認します。
 
 ## 4. 配備してから D1 のスキーマを準備する
 
@@ -253,9 +276,9 @@ provider は秘密の実値を再取得できず、[state の値を利用][read]
 
 ## 本番は別審査
 
-本番の `templates-sync-pilot` は凍結中です。`pilot.target` は旧所有者名を含む
-[policy.example.json](policy.example.json) と Worker の固定値のままです。
-現所有者名に置き換えて有効化したり、旧同期スクリプトを実行したりしません。
+本番の `templates-sync-pilot` は凍結中です。[policy.example.json](policy.example.json) と
+Worker は `pilot.target` に `yororaji/pr-title-action` を想定しています。
+`pilot.enabled` は false のままにし、旧同期スクリプトは実行しません。
 再開には対象、ソース、実行者、preflight、再実行防止と手動保護の別審査が必要です。
 
 ## 監査・復旧・撤回
@@ -264,7 +287,7 @@ provider は秘密の実値を再取得できず、[state の値を利用][read]
   と App の Recent Deliveries、Queue の失敗数、D1 を確認します。外部通知先はありません。
   D1 の管理画面で読み取り権限を使い、`checks` の run、deployment、delivery、SHA、
   版、理由、試行回数、時刻（Unix ミリ秒）を照合します。
-  受信と検査の間に POLICY の内容が変われば、版が同じでもダイジェストの不一致で拒否します。
+  受信と検査の間に POLICY または接続 ID が変われば、版が同じでもダイジェストの不一致で拒否します。
   本文、JWT、鍵は記録しません。保管期間を管理者が決め、期限を過ぎて確定した行だけを対象に整理します。
 
 - 署名や識別情報が不正な要求には応答だけを返します。受け付け期限は deployment 作成から 10 分です。

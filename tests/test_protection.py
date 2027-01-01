@@ -131,10 +131,25 @@ protection_installation = "2"
                 calls = self.task("apply", scenario, answer="apply", ok=False)
                 self.assertNotIn("terraform apply", calls)
 
+    def test_invalid_connection_stops_before_plan(self):
+        original = self.config.read_text()
+        for field, old, value in (("app", "1", "1e2"), ("installation", "2", "0"),
+                                  ("app", "1", "9007199254740992")):
+            with self.subTest(field=field, value=value):
+                self.config.write_text(original.replace(
+                    f'protection_{field} = "{old}"', f'protection_{field} = "{value}"'))
+                self.assertNotIn("terraform plan", self.task("plan", ok=False))
+
+    def test_invalid_policy_stops_before_plan(self):
+        for scenario in ("wrong repo", "enabled", "pilot"):
+            with self.subTest(scenario=scenario):
+                calls = self.task("apply", scenario, answer="apply", ok=False)
+                self.assertNotIn("terraform plan", calls)
+                self.assertNotIn("terraform apply", calls)
+
     def test_stop_before_apply(self):
         for scenario in ("move", "import", "tamper", "empty",
-                         "failed read", "conversion", "wrong repo", "enabled", "pilot",
-                         "provider failure"):
+                         "failed read", "conversion", "provider failure"):
             with self.subTest(scenario=scenario):
                 calls = self.task("apply", scenario, answer="apply", ok=False)
                 self.assertNotIn("terraform apply", calls)

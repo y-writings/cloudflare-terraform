@@ -1,6 +1,6 @@
 // @ts-check
 
-/** @import { GitHub, HeaderPattern, Policy } from "./types.js" */
+/** @import { GitHub, HeaderPattern } from "./types.js" */
 
 const encoder = new TextEncoder();
 const rsa = { name: "RSASSA-PKCS1-v1_5", hash: "SHA-256" };
@@ -66,11 +66,11 @@ async function request(token, path, body, expected = 200, method) {
 }
 
 /**
- * @param {Policy} policy
+ * @param {{appId: number, installationId: number, repository: number}} config
  * @param {string} pem
  * @returns {Promise<GitHub>}
  */
-export async function client(policy, pem) {
+export async function client(config, pem) {
   const der = Uint8Array.from(
     atob(pem.replace(/-----(BEGIN|END) PRIVATE KEY-----|\s/g, "")),
     (c) => c.charCodeAt(0),
@@ -80,13 +80,13 @@ export async function client(policy, pem) {
   const data =
     encode({ alg: "RS256", typ: "JWT" }) +
     "." +
-    encode({ iat: now - 60, exp: now + 300, iss: String(policy.app) });
+    encode({ iat: now - 60, exp: now + 300, iss: String(config.appId) });
   const jwt =
     data +
     "." +
     base64(await crypto.subtle.sign(rsa, key, encoder.encode(data)));
   if (
-    /** @type {{id: number}} */ (await request(jwt, "/app")).id !== policy.app
+    /** @type {{id: number}} */ (await request(jwt, "/app")).id !== config.appId
   )
     throw Error("App");
   const permissions = {
@@ -98,9 +98,9 @@ export async function client(policy, pem) {
   const { token } = /** @type {{token?: unknown}} */ (
     await request(
       jwt,
-      "/app/installations/" + policy.installation + "/access_tokens",
+      "/app/installations/" + config.installationId + "/access_tokens",
       {
-        repository_ids: [policy.repository],
+        repository_ids: [config.repository],
         permissions,
       },
       201,

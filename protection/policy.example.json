@@ -1,7 +1,5 @@
 {
   "version": "<unique-policy-version>",
-  "app": "<numeric-app-id>",
-  "installation": "<numeric-installation-id>",
   "repository": "<numeric-templates-id>",
   "probe": {
     "enabled": false,
@@ -15,6 +13,6 @@
     "workflow": "<numeric-pilot-workflow-id>",
     "commit": "<reviewed-main-sha>",
     "source": "<reviewed-source-sha>",
-    "target": "y-writings/pr-title-action"
+    "target": "yororaji/pr-title-action"
   }
 }
