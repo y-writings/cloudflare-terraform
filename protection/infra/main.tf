@@ -87,7 +87,7 @@ resource "cloudflare_worker_version" "gate" {
   modules = [for filename in ["worker.mjs", "github.mjs"] : {
     name           = filename
     content_type   = "application/javascript+module"
-    content_base64 = filebase64("${path.module}/../${filename}")
+    content_base64 = filebase64("${path.module}/../src/${filename}")
   }]
   bindings = [
     { name = "DB", type = "d1", id = cloudflare_d1_database.audit.id },

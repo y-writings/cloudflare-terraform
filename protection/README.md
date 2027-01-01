@@ -34,7 +34,7 @@ Terraform はロックした provider で構文を検証し、mock_provider に�
 
 ### Terraform で配備し、Wrangler で SQL を適用する
 
-[worker.mjs](worker.mjs) と [github.mjs](github.mjs) はビルド不要の ES modules です。
+[worker.mjs](src/worker.mjs) と [github.mjs](src/github.mjs) はビルド不要の ES modules です。
 Durable Objects はなく、公開は管理者が必要なときだけ行います。
 [infra/main.tf](infra/main.tf) でコード、接続先、秘密、公開を一緒に変更します。
 [Terraform と Wrangler][iac] が同じ属性を更新して差分を戻し合うことを避けます。
