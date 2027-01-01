@@ -1,4 +1,4 @@
-"""Run offline with python3 tests/test_comments.py (PyYAML and jq)."""
+"""Run tests/.venv/bin/python3 tests/test_comments.py after mise run protection:deps (requires jq)."""
 
 import json
 import os

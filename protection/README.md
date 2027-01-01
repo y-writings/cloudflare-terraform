@@ -4,7 +4,7 @@
 初期状態では検証・本番とも承認できません。以下の実サービス操作は管理者が別途承認した後に限ります。
 CI の Worker テストには Node.js 組み込みの Web Crypto と SQLite、合成イベントと模擬 API を使います。
 Terraform はロックした provider で構文を検証し、mock_provider による plan で接続を確認します。
-リポジトリ直下で `mise install` 後、初回と lockfile 更新時に
+リポジトリ直下で `mise install` 後、初回と開発用の依存の更新時に
 `mise run protection:deps` で開発用の依存を入れます。
 `mise run protection:typecheck` は `src/` の JSDoc と Workers の型を使い、
 `tsc --noEmit` で配布ファイルを生成せずに検査します。
@@ -79,9 +79,9 @@ Durable Objects はなく、公開は管理者が必要なときだけ行いま�
 管理者専用の暗号化済み端末で、シェルのトレースやセッションの記録を切ります。
 以下はすべてリポジトリ直下で、各行の結果を確認しながら一つずつ実行します。
 [公式の mise](https://mise.jdx.dev/getting-started.html)、
-Python 3.11 以降の `python3`、OpenSSL、[1Password CLI 2](https://developer.1password.com/docs/cli/)
+OpenSSL、[1Password CLI 2](https://developer.1password.com/docs/cli/)
 を用意し、デスクトップアプリとの連携で対象の保管庫を開けるようにします。
-`check` の既存テストには jq と PyYAML も必要です。
+`check` には jq も必要です。Python とテスト用の PyYAML は次の手順で導入します。
 
 **秘密の値が local state と保存 plan に残ります。** gh-terraform と共通の運用上の課題です。
 [`sensitive`][sensitive] は表示を抑えるだけです。state、バックアップ、一時領域は
@@ -109,12 +109,17 @@ state が見つからない場合も、新規と判断して初期化しては�
 
 ### ツールの準備
 
+`.mise/config.local.toml` の `[tools]` に一時的に `python = "3.13"` を追加した場合は、
+その行だけを削除してから実行します。ほかのローカル設定は残してください。
+
 ```bash
 mise install
+mise exec -- python3 -c 'import sys, tomllib; print(sys.version)'
 cp -n .mise/config.local.example.toml .mise/config.local.toml
 ```
 
-Terraform、Node.js、Wrangler は [.mise/config.toml](../.mise/config.toml) の固定版を使います。
+Python、Terraform、Node.js、Wrangler は [.mise/config.toml](../.mise/config.toml) の固定版を使います。
+表示された Python の版が設定と一致することを確認します。
 配布元や署名の検証が失敗したら中断し、検証を無効にしません。provider の lock も更新しません。
 Git 管理外の `.mise/config.local.toml` で、対象の account ID は `protection_account` にだけ記入します。
 `protection_token` には対象アカウントに限定した API トークンの 1Password 参照を記入します。
@@ -130,12 +135,14 @@ mise run check
 
 `tfinit` は backend を無効にして lock を読み取り専用で使います。state やバックアップがあれば停止します。
 `protection:deps` は npm ci で lockfile から開発用の依存を復元し、インストールスクリプトを無効にします。
+同じタスクが固定版の Python で `tests/.venv` を作り、ハッシュを照合して PyYAML を入れます。
+Python の版を変更するときは既存のテスト用仮想環境を退避し、作り直してください。
 `check` は `tfcheck`（fmt、validate、mock provider のテスト）、Worker の型検査とテスト、
 タスクとコメント認可の合成テストを実行します。
 
 CI も新規環境と同じ順にこの 3 タスクを実行します。
 [workflow](../.github/workflows/protection.yml) では mise 本体の版を固定し、
-Node.js と Terraform の版はローカルと同じ `.mise/config.toml` から取得します。
+Python、Node.js、Terraform の版はローカルと同じ `.mise/config.toml` から取得します。
 検査に使わない Wrangler などは CI にインストールしません。
 
 ## 3. 非公開の承認専用 App と 1Password を準備する
