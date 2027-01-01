@@ -24,8 +24,6 @@ assert "TF_CLI_ARGS" not in os.environ
 if tool == "op":
     if args[0] == "document":
         sys.stdout.buffer.write((home / "key").read_bytes())
-    elif args[-1].endswith("/id"):
-        print("bad" if scenario == "wrong ref" else account, end="")
     elif args[-1].endswith("/token"):
         print("" if scenario == "empty" else token, end="")
     elif args[-1].endswith("/webhook"):

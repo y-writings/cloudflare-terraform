@@ -253,8 +253,6 @@ def main(action):
             file.replace(WORKER / "wrangler.json")
         return
     require(existing or action in {"plan", "apply"}, "Local state required")
-    require(read_secret(config, "account_ref") == account.encode(),
-            "Cloudflare account does not match 1Password")
     token = read_secret(config, "token")
     require(re.fullmatch(rb"[a-zA-Z0-9_-]{32,}", token) and len(set(token)) > 1,
             "Invalid Cloudflare token")

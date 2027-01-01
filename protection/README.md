@@ -28,7 +28,7 @@ Terraform はロックした provider で構文を検証し、mock_provider に�
   再試行も消費します。自動課金への移行は行いません。
 - ローカル専用の期限付き Cloudflare API トークンを対象アカウントに限定して用意します。
   Workers Scripts Edit、D1 Edit、Queues Edit を用途別に絞り、DNS、Zone、課金管理は付与しません。
-  1Password でトークンと account ID を保存します。既に同名の Worker、DB、Queue があれば中止します。
+  トークンは 1Password に保存します。既に同名の Worker、DB、Queue があれば中止します。
 
 ## 2. 空の Worker、D1、Queue を管理端末で作る
 
@@ -62,8 +62,8 @@ cp -n .mise/config.local.example.toml .mise/config.local.toml
 
 Terraform、Node.js、Wrangler は [.mise/config.toml](../.mise/config.toml) の固定版を使います。
 配布元や署名の検証が失敗したら中断し、検証を無効にしません。provider の lock も更新しません。
-Git 管理外の `.mise/config.local.toml` に対象の account ID と、
-同じ ID および API トークンを保存した 1Password フィールドの参照を記入します。
+Git 管理外の `.mise/config.local.toml` で、対象の account ID は `protection_account` にだけ記入します。
+`protection_token` には対象アカウントに限定した API トークンの 1Password 参照を記入します。
 App 関連の欄は手順 3 で埋めます。設定に秘密の値を貼り付けず、環境変数にも export しません。
 
 ```bash
@@ -76,7 +76,7 @@ mise run protection:plan
 `tfinit` は既存の state やバックアップがあれば停止します。
 `tfcheck` は fmt、validate と mock provider のテストを実行します。
 `check` はこれに Worker、タスク、コメント認可のテストを加えます。
-`plan` 以降は 1Password のアカウントと照合し、対象末尾と資源名だけを確認します。
+`plan` では表示された account ID の末尾と資源名を確認します。
 新規では Worker、D1、Queue の 3 件の作成だけが許可されます。
 同名資源が存在しないことを管理画面でも再確認してください。
 
