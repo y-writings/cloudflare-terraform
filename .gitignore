@@ -2,3 +2,5 @@
 # DO NOT EDIT: this section is managed automatically by driftline.
 .gh
 # end driftline
+
+/.mise/config.local.toml
