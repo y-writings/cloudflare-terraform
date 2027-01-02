@@ -26,7 +26,7 @@ if tool == "op":
         sys.stdout.buffer.write((home / "key").read_bytes())
     elif args[-1].endswith("/token"):
         print("" if scenario == "empty" else token, end="")
-    elif args[-1].endswith("/webhook"):
+    elif args[-1].endswith("/webhook_secret"):
         print(webhook, end="")
         if scenario == "failed read":
             sys.exit(1)

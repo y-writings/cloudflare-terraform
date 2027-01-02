@@ -32,18 +32,34 @@ class SetupTests(unittest.TestCase):
                        check=True, capture_output=True)
         self.state = self.root / "protection/infra/terraform.tfstate"
         self.config = self.root / ".mise/config.local.toml"
+        source = tempfile.TemporaryDirectory()
+        self.addCleanup(source.cleanup)
+        self.source = Path(source.name) / "config.local.toml"
+        self.source.write_text("""
+[env]
+TF_VAR_onepassword_account = "example.1password.com"
+[_.github_apps.other]
+vault = "unused"
+[_.github_apps.gate]
+manifest = "deployment-gate"
+repository_id = 1201016915
+vault = "test"
+[_.github_apps.gate.registration]
+app_id = 1
+document = "key"
+webhook_ref = "op://test/item/webhook_secret"
+[_.github_apps.gate.installation]
+id = 2
+""")
         self.config.write_text(f"""
 [env]
 _.path = ["./bin"]
 [vars]
 protection_account = "{'ab' * 16}"
 protection_token = "op://test/item/token"
-protection_vault = "test"
-protection_document = "key"
-protection_webhook = "op://test/item/webhook"
+protection_app_config = "{self.source}"
+protection_app_profile = "gate"
 protection_policy = "op://test/item/policy"
-protection_app = "1"
-protection_installation = "2"
 """)
         bin_dir = self.root / "bin"
         bin_dir.mkdir()
@@ -95,8 +111,8 @@ protection_installation = "2"
         self.assertNotIn("terraform apply", calls)
         self.assertNotIn("wrangler", calls)
         self.assertEqual([line for line in calls.splitlines() if line.startswith("op ")], [
-            "op read --no-newline op://test/item/token", "op document get key --vault test",
-            "op read --no-newline op://test/item/webhook", "op read --no-newline op://test/item/policy",
+            "op read --no-newline op://test/item/token", "op document get key --account=example.1password.com --vault test",
+            "op read --no-newline --account=example.1password.com op://test/item/webhook_secret", "op read --no-newline op://test/item/policy",
         ])
         self.assertNotIn("terraform apply", self.task("apply", ok=False))
         self.assertNotIn("terraform apply", self.task("apply", answer="no", ok=False))
@@ -132,13 +148,20 @@ protection_installation = "2"
                 self.assertNotIn("terraform apply", calls)
 
     def test_invalid_connection_stops_before_plan(self):
-        original = self.config.read_text()
-        for field, old, value in (("app", "1", "1e2"), ("installation", "2", "0"),
-                                  ("app", "1", "9007199254740992")):
-            with self.subTest(field=field, value=value):
-                self.config.write_text(original.replace(
-                    f'protection_{field} = "{old}"', f'protection_{field} = "{value}"'))
-                self.assertNotIn("terraform plan", self.task("plan", ok=False))
+        original = self.source.read_text()
+        for old, value in (("app_id = 1", "app_id = 1e2"), ("id = 2", "id = 0"),
+                           ("app_id = 1", "app_id = 9007199254740992"),
+                           ("id = 2", ""), ("app_id = 1", "app_id = true"),
+                           ("1201016915", "3"), ("gate.registration", "other.registration")):
+            with self.subTest(value=value):
+                self.source.write_text(original.replace(old, value))
+                self.assertNotIn("op ", self.task("plan", ok=False))
+        self.source.unlink()
+        self.assertNotIn("op ", self.task("plan", ok=False))
+        self.source.write_text(original)
+        with self.config.open("a") as output:
+            output.write('protection_app = "1"\n')
+        self.assertNotIn("op ", self.task("plan", ok=False))
 
     def test_invalid_policy_stops_before_plan(self):
         for scenario in ("wrong repo", "enabled", "pilot"):

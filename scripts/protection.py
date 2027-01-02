@@ -14,6 +14,7 @@ import tomllib
 ROOT = Path(__file__).resolve().parents[1]
 WORKER = ROOT / "protection"
 INFRA = WORKER / "infra"
+TARGET_REPOSITORY = 1201016915
 NAME = "templates-deployment-protection"
 DB = NAME + "-audit"
 QUEUE = NAME + "-checks"
@@ -57,7 +58,8 @@ def read_secret(config, key):
     ref = setting(config, key)
     require(re.fullmatch(r"op://[^/]+/[^/]+/[^/]+(?:/[^/]+)?", ref),
             f"Invalid 1Password reference for {key}")
-    return run(f"op read {key}", "op", "read", "--no-newline", ref)
+    account = ["--account=" + config["protection_op_account"]] if key == "webhook" else []
+    return run(f"op read {key}", "op", "read", "--no-newline", *account, ref)
 
 
 def confirm(action, account):
@@ -139,11 +141,35 @@ def check_plan(plan, account, current):
     return summary
 
 
-def github_id(config, key):
-    value = setting(config, key)
-    require(re.fullmatch("[1-9][0-9]{0,15}", value) and int(value) < 2**53,
-            f"Invalid protection_{key} ID")
-    return value
+def github_id(value):
+    require(type(value) is int and 0 < value < 2**53, "Invalid GitHub connection ID")
+    return str(value)
+
+
+def app_connection(config):
+    require(not any("protection_" + k in config for k in
+                    ("app", "installation", "vault", "document", "webhook")),
+            "Move legacy App settings to the registration profile")
+    path = Path(setting(config, "app_config"))
+    require(path.is_absolute() and path.is_file(), "Expected an absolute App config file")
+    # Read data only. Never trust or execute the other checkout's mise tasks.
+    with path.open("rb") as source:
+        local = tomllib.load(source)
+    profile = local["_"]["github_apps"][setting(config, "app_profile")]
+    require(profile["manifest"] == "deployment-gate"
+            and github_id(profile["repository_id"]) == str(TARGET_REPOSITORY),
+            "Unexpected App policy or target repository")
+    registration = profile["registration"]
+    connection = {
+        "protection_op_account": local["env"]["TF_VAR_onepassword_account"],
+        "protection_vault": profile["vault"],
+        "protection_document": registration["document"],
+        "protection_webhook": registration["webhook_ref"],
+    }
+    for key in ("op_account", "vault", "document", "webhook"):
+        setting(connection, key)
+    return (connection, github_id(registration["app_id"]),
+            github_id(profile["installation"]["id"]))
 
 
 def preview(account, token, current, secrets, app_id, installation_id, applying):
@@ -168,23 +194,24 @@ def preview(account, token, current, secrets, app_id, installation_id, applying)
                 CLOUDFLARE_API_TOKEN=token)
 
 
-def worker_secrets(config, first_version):
-    pem = run("op document get", "op", "document", "get", setting(config, "document"),
-              "--vault", setting(config, "vault"))
+def worker_secrets(config, connection, first_version):
+    pem = run("op document get", "op", "document", "get", setting(connection, "document"),
+              "--account=" + connection["protection_op_account"],
+              "--vault", setting(connection, "vault"))
     require(pem.strip(), "Empty App key")
     run("RSA key check", "openssl", "rsa", "-check", "-noout", "-passin", "pass:", data=pem)
     key = run("PKCS#8 conversion", "openssl", "pkcs8", "-topk8", "-nocrypt",
               "-passin", "pass:", data=pem)
     require(key.startswith(b"-----BEGIN PRIVATE KEY-----"), "Invalid PKCS#8")
     run("PKCS#8 key check", "openssl", "rsa", "-check", "-noout", "-passin", "pass:", data=key)
-    webhook = read_secret(config, "webhook")
+    webhook = read_secret(connection, "webhook")
     require(re.fullmatch(rb"[A-Za-z0-9]{64}", webhook) and len(set(webhook)) > 1,
             "Expected a random 64-character webhook secret")
     policy = json.loads(read_secret(config, "policy"))
     probe = policy["probe"]
     ids = [probe["actor"], probe["workflow"]]
     require(all(type(i) is int and 0 < i < 2**53 for i in ids)
-            and policy["repository"] == 1201016915
+            and policy["repository"] == TARGET_REPOSITORY
             and re.fullmatch(r"[A-Za-z0-9_-]{1,64}", policy["version"])
             and re.fullmatch("[0-9a-f]{40}", probe["commit"]) and probe["commit"].strip("0")
             and type(probe["enabled"]) is bool and not (first_version and probe["enabled"])
@@ -244,15 +271,15 @@ def main(action):
             "Invalid Cloudflare account ID")
     require(existing or not list(INFRA.glob("*tfstate*")), "Missing state with backup present")
     current = read_state(account) if existing else {}
+    if action != "migrate":
+        connection, app_id, installation_id = app_connection(config)
     token = read_secret(config, "token")
     require(re.fullmatch(rb"[a-zA-Z0-9_-]{32,}", token) and len(set(token)) > 1,
             "Invalid Cloudflare token")
     if action == "migrate":
         migrate(account, token, current)
     else:
-        app_id = github_id(config, "app")
-        installation_id = github_id(config, "installation")
-        secrets = worker_secrets(config, first_version=VERSION not in current)
+        secrets = worker_secrets(config, connection, first_version=VERSION not in current)
         preview(account, token, current, secrets, app_id, installation_id, applying=action == "apply")
 
 
