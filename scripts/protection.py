@@ -54,12 +54,13 @@ def setting(config, key):
     return value
 
 
-def read_secret(config, key):
+def read_secret(config, key, *, account):
+    # Local token and policy references use the CLI default account.
     ref = setting(config, key)
     require(re.fullmatch(r"op://[^/]+/[^/]+/[^/]+(?:/[^/]+)?", ref),
             f"Invalid 1Password reference for {key}")
-    account = ["--account=" + config["protection_op_account"]] if key == "webhook" else []
-    return run(f"op read {key}", "op", "read", "--no-newline", *account, ref)
+    flags = ["--account=" + account] if account is not None else []
+    return run(f"op read {key}", "op", "read", "--no-newline", *flags, ref)
 
 
 def confirm(action, account):
@@ -195,8 +196,9 @@ def preview(account, token, current, secrets, app_id, installation_id, applying)
 
 
 def worker_secrets(config, connection, first_version):
+    registration_account = connection["protection_op_account"]
     pem = run("op document get", "op", "document", "get", setting(connection, "document"),
-              "--account=" + connection["protection_op_account"],
+              "--account=" + registration_account,
               "--vault", setting(connection, "vault"))
     require(pem.strip(), "Empty App key")
     run("RSA key check", "openssl", "rsa", "-check", "-noout", "-passin", "pass:", data=pem)
@@ -204,10 +206,10 @@ def worker_secrets(config, connection, first_version):
               "-passin", "pass:", data=pem)
     require(key.startswith(b"-----BEGIN PRIVATE KEY-----"), "Invalid PKCS#8")
     run("PKCS#8 key check", "openssl", "rsa", "-check", "-noout", "-passin", "pass:", data=key)
-    webhook = read_secret(connection, "webhook")
+    webhook = read_secret(connection, "webhook", account=registration_account)
     require(re.fullmatch(rb"[A-Za-z0-9]{64}", webhook) and len(set(webhook)) > 1,
             "Expected a random 64-character webhook secret")
-    policy = json.loads(read_secret(config, "policy"))
+    policy = json.loads(read_secret(config, "policy", account=None))
     probe = policy["probe"]
     ids = [probe["actor"], probe["workflow"]]
     require(all(type(i) is int and 0 < i < 2**53 for i in ids)
@@ -273,7 +275,7 @@ def main(action):
     current = read_state(account) if existing else {}
     if action != "migrate":
         connection, app_id, installation_id = app_connection(config)
-    token = read_secret(config, "token")
+    token = read_secret(config, "token", account=None)
     require(re.fullmatch(rb"[a-zA-Z0-9_-]{32,}", token) and len(set(token)) > 1,
             "Invalid Cloudflare token")
     if action == "migrate":
