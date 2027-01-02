@@ -147,53 +147,40 @@ Python、Node.js、Terraform の版はローカルと同じ `.mise/config.toml` 
 
 ## 3. 非公開の承認専用 App と 1Password を準備する
 
-既存の専用 App がある場合は再作成せず、以下の設定と保管済みの値を確認します。
+GitHub App の接続情報は登録とインストール先の検証を担う gh-terraform の
+`.mise/config.local.toml` で一元管理します。詳しくは同リポジトリの
+`github-apps/README.md` を参照してください。秘密は 1Password から取得します。
 
-[個人アカウントの登録画面](https://github.com/settings/apps/new) で所有者を確認し、
-専用の一意な名前とリポジトリのホーム URL を入力します。以下は画面入力用の manifest 案です。
-Webhook は当初無効にします。OAuth ログインやユーザー認可は使いません。
-
-```json
-{
-  "name": "<unique-private-name>",
-  "url": "https://github.com/yororaji/cloudflare-terraform",
-  "public": false,
-  "hook_attributes": {
-    "url": "https://templates-deployment-protection.<subdomain>.workers.dev/github",
-    "active": false
-  },
-  "default_permissions": {
-    "actions": "read",
-    "contents": "read",
-    "deployments": "write",
-    "metadata": "read"
-  },
-  "default_events": ["deployment_protection_rule"]
-}
-```
-
-登録時は `<subdomain>` を既存の共通名に置き換え、公開後に実際のホスト名と照合します。
-
-- Only on this account を選び、SSL 検証を有効にします。Administration、Pull requests、
-  Actions write、Contents write は不要です。既存の同期用 App は流用しません。
-- 1Password でランダムな英数字 64 文字の Webhook secret を生成・保存し、App に設定します。
-  App 設定で秘密鍵を発行し、PEM を 1Password のドキュメントに格納します。
-  ダウンロードした作業用コピーを安全に削除します。
-- Install App から Only select repositories で `yororaji/templates` のみ選択します。
-  App ID（Client ID と区別）、installation ID、repository ID、許可する実行者の user ID、
-  workflow ID は設定画面や管理者の REST 読み取りで確認します。実行者はログイン名に依存しません。
+- 既存 App は作り直しません。従来の `protection_vault` を対象プロファイルの vault に、
+  `protection_app`、`protection_document`、`protection_webhook` を registration の
+  app_id（整数）、document、webhook_ref に一度移します。App ID と Client ID は別物です。
+  gh-terraform でプロファイルを選び、`mise run app:refresh` で取得した ID を
+  `protection_installation` と照合し、`mise run app:check` で環境ルールを確認します。
+  一致後、こちらの `[vars]` から旧 5 項目を外します。残っていると plan は停止します。
+- 新規時は gh-terraform で `mise run app:create` からブラウザで作成を承認します。
+  Webhook は公開先の `/github` に設定し、公開確認まで無効にします。
+  Only on this account、SSL 検証あり、Only select repositories で対象だけに
+  インストール後、`mise run app:refresh` を実行します。
+- こちらの [設定例](../.mise/config.local.example.toml) に従い、`.mise/config.local.toml` の
+  `[vars]` に `protection_app_config`（信頼する上記 TOML の絶対パス）と
+  `protection_app_profile`（プロファイル名）を指定します。別リポジトリのタスクは実行しません。
+  App 用の鍵と Webhook secret は登録元の 1Password アカウントで読みます。
+  Cloudflare のアカウント、トークン参照、policy 参照はこちらで管理します。
+  Terraform の plan、state とバックアップには秘密が含まれ得ます。閲覧権限を限定し、
+  コミット、ログ出力、共有を避けてください。
+- 再作成は旧 App を残し別プロファイルで登録・インストールします。新規実行と旧配送を止め、
+  保留・再試行・Queue と D1 の未処理がないことを確認し、参照先のプロファイル名を切り替えます。
+  手順 4 で再 plan・apply 後に新配送を有効化し、環境ルールは新旧 ID を確認して承認後に切り替えます。
+  失敗時は実行を止めたまま新配送を停止し、未処理を確認後、旧ルール、旧プロファイルでの配備、
+  旧配送を復旧します。旧 App の削除は別承認です。
 - [policy.example.json](policy.example.json) を 1Password のテキスト欄に複製します。
   ID は引用符を外して正の整数にし、version は変更ごとに新しい英数字・ハイフン・下線の識別子にします。
   検証用 commit は人がレビューした main の完全な 40 桁 SHA です。commit が workflow と
   スクリプトをまとめて固定します。main 更新時は再審査し、自動追従させません。
   最初は両方の enabled を false にします。未使用の pilot の値はプレースホルダーのままで構いません。
 
-App ID と installation ID は `.mise/config.local.toml` の `protection_app` と
-`protection_installation` にだけ記入します。どちらも先頭に 0 のない正の十進整数を
-引用符で囲み、GitHub の表示と照合します。Terraform はこの 2 件を非秘密の
-`APP_ID` と `INSTALLATION_ID` として Worker に渡します。
-ローカル設定には秘密鍵の保管庫と Document 名、Webhook secret と policy の
-フィールド参照も記入します。App の Webhook は無効のままにします。
+Terraform は登録元から取得した数値 ID を非秘密の `APP_ID` と `INSTALLATION_ID` として
+Worker に渡します。許可するリポジトリや実行者は policy で独立に検証します。
 
 ### 旧 policy で配備済みの場合
 

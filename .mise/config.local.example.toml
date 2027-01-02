@@ -1,9 +1,6 @@
 [vars]
 protection_account = "<cloudflare-account-id>"
 protection_token = "op://<vault>/<item>/<token-field>"
-protection_vault = "<vault>"
-protection_document = "<pem-document>"
-protection_webhook = "op://<vault>/<item>/<webhook-field>"
 protection_policy = "op://<vault>/<item>/<policy-field>"
-protection_app = "<numeric-app-id>"
-protection_installation = "<numeric-installation-id>"
+protection_app_config = "/absolute/path/to/gh-terraform/.mise/config.local.toml"
+protection_app_profile = "gate"
